@@ -4,6 +4,8 @@ What changed in each version of the plugin, newest first. The versions follow [s
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-11-29
+
 ### Added
 
 - **Any HUD Scale and HUD Curve.** The plugin reads the game's HUD settings and follows them: HUD Scale from 0.75 to 1.25 and every HUD Curve, with a curved HUD straightened before it is read. Before, any HUD but the default left the keys on the signal icon, and every press was refused as unavailable. Without the game's settings file, a flat HUD's scale is found on screen. The Scan key's panel shows the values read, greyed out, with the game's resolution; uncheck *Read settings from the game* to set them by hand. *Icon scale* is now *HUD scale*, in the game's own units.
@@ -137,7 +139,8 @@ The first version.
 - **A Clear Stratagem Slots key** that empties every slot until the next scan.
 - **Settings on the Scan key**, shared by every key: the scan period, the inputs, the timings, and the game's resolution for when its window can't be measured (the panel shows the size the plugin found).
 
-[Unreleased]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.5.6...dev
+[Unreleased]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.6.0...dev
+[0.6.0]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.5.6...v0.6.0
 [0.5.6]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.5.5...v0.5.6
 [0.5.5]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.5.4...v0.5.5
 [0.5.4]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.5.3...v0.5.4
