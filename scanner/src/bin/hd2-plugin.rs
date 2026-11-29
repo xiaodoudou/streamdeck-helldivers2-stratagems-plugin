@@ -2239,25 +2239,37 @@ mod tests {
         // the loadout's second and third stratagems: the Quasar Cannon and the Warp Pack
         p.register(SETUP, "setup", &json!({ "loadout": [2, 3] }));
         let mut frames: Vec<Value> = Vec::new();
-        let mut shoot = |p: &mut Plugin, pressed: Option<usize>| {
+        // the flashes playing, as (key, which, the frame it started at): a flash runs on the clock, and the frames
+        // here are drawn all at once, so each is set to the age it has at its frame
+        let mut flashing: Vec<(&str, Flash, usize)> = Vec::new();
+        let shot = std::cell::Cell::new(0usize); // frames drawn so far
+        let mut shoot = |p: &mut Plugin, pressed: Option<usize>, flashing: &[(&str, Flash, usize)]| {
             p.frame += 1;
+            p.flashes.clear();
+            for &(key, flash, start) in flashing {
+                let age = ANIM * (frames.len() - start) as u32;
+                if age < FLASH_FOR {
+                    p.flashes.insert(key.into(), (flash, Instant::now() - age));
+                }
+            }
             let images: Vec<String> = keys.iter().map(|k| image_of(&p.paint(k)[0]).to_string()).collect();
             frames.push(json!({ "keys": images, "pressed": pressed }));
+            shot.set(frames.len());
         };
 
         // the game is closed: a start button, grey keys; then the start button is pressed
         for i in 0..8 {
-            shoot(&mut p, (i == 7).then_some(0));
+            shoot(&mut p, (i == 7).then_some(0), &flashing);
         }
         // the game runs, on the ship: yellow radar, the slots wait for a loadout
         (p.standby, p.state) = (false, GameState::Lobby);
         for _ in 0..12 {
-            shoot(&mut p, None);
+            shoot(&mut p, None, &flashing);
         }
         // a mission starts: green radar; the menu is read once and the keys fill
         p.state = GameState::Mission;
         for _ in 0..4 {
-            shoot(&mut p, None);
+            shoot(&mut p, None, &flashing);
         }
         let ready = |index: usize, badge: Option<Badge>| Some(sv(index, Status::Ready, 0.0, badge));
         let mut loadout = vec![
@@ -2271,40 +2283,52 @@ mod tests {
         ];
         p.loadout = loadout.clone();
         for _ in 0..8 {
-            shoot(&mut p, None);
+            shoot(&mut p, None, &flashing);
         }
         // the Orbital Laser is called in from its key, then the Setup key calls the Quasar Cannon and, a throw later,
-        // the Warp Pack: each on its way (fill from the top), then cooling down (fill from the bottom, sped up here)
-        let flight = |t: i32, start: i32, flying: i32, cooling: i32| -> Option<(Status, f32)> {
+        // the Warp Pack: each grey while on its way, then cooling down (fill from the bottom and seconds left, sped
+        // up here: a frame counts for two seconds). A press on the cooling laser is refused.
+        let flight = |t: i32, start: i32, flying: i32, cooling: i32| -> Option<(Status, f32, i32)> {
             let t = t - start;
             if t < 0 {
                 None
             } else if t < flying {
-                Some((Status::Active, (t + 1) as f32 / (flying + 1) as f32))
+                Some((Status::Active, (t + 1) as f32 / (flying + 1) as f32, 0))
             } else if t < flying + cooling {
-                Some((Status::Cooldown, 1.0 - (t - flying) as f32 / cooling as f32))
+                Some((Status::Cooldown, 1.0 - (t - flying) as f32 / cooling as f32, flying + cooling - t))
             } else {
                 None
             }
         };
+        let slot = |index: usize, state: Option<(Status, f32, i32)>, badge: Option<Badge>| match state {
+            None => sv(index, Status::Ready, 0.0, badge),
+            Some((Status::Cooldown, fill, left)) => SlotView {
+                ready: Some(engine::ReadyAt { at: Instant::now() + Duration::from_millis(left as u64 * 2000 + 500), timed: true }),
+                ..sv(index, Status::Cooldown, fill, badge)
+            },
+            Some((status, fill, _)) => sv(index, status, fill, badge),
+        };
         for t in 0..56 {
             let (l, q, w) = (flight(t, 0, 8, 24), flight(t, 10, 6, 28), flight(t, 15, 6, 30));
-            let badge = laser_uses(if t >= 8 { 2 } else { 3 });
-            loadout[3] = Some(l.map_or(sv(laser, Status::Ready, 0.0, badge.clone()), |(s, f)| sv(laser, s, f, badge.clone())));
-            loadout[4] = Some(q.map_or(sv(quasar, Status::Ready, 0.0, None), |(s, f)| sv(quasar, s, f, None)));
-            loadout[5] = Some(w.map_or(sv(warp, Status::Ready, 0.0, None), |(s, f)| sv(warp, s, f, None)));
+            loadout[3] = Some(slot(laser, l, laser_uses(if t >= 8 { 2 } else { 3 })));
+            loadout[4] = Some(slot(quasar, q, None));
+            loadout[5] = Some(slot(warp, w, None));
             p.loadout = loadout.clone();
-            shoot(
-                &mut p,
-                match t {
-                    0 => Some(5),
-                    10 => Some(9),
-                    _ => None,
-                },
-            );
+            // (the key pressed, the flash it plays), then the keys whose cooldown ends at this frame
+            let pressed = match t {
+                0 => Some((5, "s4", Flash::Launch)),
+                10 => Some((9, "setup", Flash::Launch)),
+                20 => Some((5, "s4", Flash::Denied)),
+                _ => None,
+            };
+            let now = shot.get();
+            flashing.extend(pressed.map(|(_, key, flash)| (key, flash, now)));
+            flashing
+                .extend([(32, "s4"), (44, "s5"), (51, "s6")].iter().filter(|(at, _)| *at == t).map(|&(_, key)| (key, Flash::Ready, now)));
+            shoot(&mut p, pressed.map(|(k, _, _)| k), &flashing);
         }
         for _ in 0..8 {
-            shoot(&mut p, None);
+            shoot(&mut p, None, &flashing);
         }
 
         let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/demo");
