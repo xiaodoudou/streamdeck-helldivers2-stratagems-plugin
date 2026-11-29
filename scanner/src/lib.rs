@@ -1,6 +1,8 @@
 pub mod capture;
+pub mod curve;
 pub mod data;
 pub mod engine;
+pub mod game_settings;
 pub mod glyphs;
 pub mod img;
 pub mod input;

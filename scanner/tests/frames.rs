@@ -266,6 +266,38 @@ fn codes_read_with_the_rows_resolve_to_the_stratagems_own() {
     assert!(bad.is_empty(), "\n{}", bad.join("\n"));
 }
 
+/// The HUD grows from the frame's top-left corner, so a frame shrunk or grown around that corner shows the HUD as
+/// another HUD scale draws it, at the same place.
+#[test]
+fn the_hud_scale_is_found_from_the_first_row() {
+    let m = Matcher::load(&Data::Dir(data_dir())).expect("catalog");
+    let (ox, oy) = origin();
+    let mut bad = Vec::new();
+    for f in FRAMES {
+        let col = Img::load_png(&fixture_path(f.name)).expect(f.name);
+        for scale in [0.75, 0.85, 0.92, 1.0, 1.03, 1.15, 1.25, 1.5] {
+            let img = col.resize_area((col.w as f64 * scale).round() as usize, (col.h as f64 * scale).round() as usize);
+            let at = ((ox as f64 * scale).round() as usize, (oy as f64 * scale).round() as usize);
+            match m.find_hud_scale(&img, FRAME_H, at) {
+                // the frame is resized to whole pixels and placed at a rounded origin, so up to a pixel off
+                Some((s, _)) if (s - scale).abs() <= 0.015 => {}
+                other => bad.push(format!("{} at {scale}: {other:?}", f.name)),
+            }
+        }
+    }
+    assert!(bad.is_empty(), "\n{}", bad.join("\n"));
+}
+
+#[test]
+fn no_hud_scale_is_found_without_the_hud() {
+    let m = Matcher::load(&Data::Dir(data_dir())).expect("catalog");
+    for name in ["card_choosing", "card_mission_only", "card_ready"] {
+        let img = Img::load_png(&fixture_path(name)).expect(name);
+        assert_eq!(m.find_hud_scale(&img, FRAME_H, (0, 0)), None, "{name}");
+    }
+    assert_eq!(m.find_hud_scale(&Img::new(800, 400), FRAME_H, (0, 0)), None, "a black frame");
+}
+
 #[test]
 fn fixtures_are_the_column_box_of_a_2560x1440_frame() {
     let (x0, y0, x1, y1) = column_box(FRAME_W, FRAME_H, 1.0);

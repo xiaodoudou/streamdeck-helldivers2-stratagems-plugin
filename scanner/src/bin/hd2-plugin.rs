@@ -60,7 +60,9 @@ enum Place {
 }
 
 /// What a key shows for one slot, as the picture cache knows it: stratagem, status, fill step, badge.
-type IconKey = (usize, Status, u8, u64);
+type IconKey = (usize, Status, u8, u64, Option<Left>);
+/// The whole seconds a cooldown has left, and whether a timer read on screen says so (else the fill's estimate).
+type Left = (u32, bool);
 
 enum Event {
     Loadout(Loadout, Vec<usize>), // the menu slots, and the player's chosen loadout (see Engine::chosen)
@@ -264,13 +266,13 @@ const CREAM: [f32; 3] = [240.0, 232.0, 214.0]; // glyph and edge line inside the
 /// frame included: a beige fill with a cream glyph, rising from the bottom while cooling down, coming
 /// down from the top while inbound, covering it all when unavailable. With nothing to draw, the icon
 /// itself, as it is. None when it needs drawing and cannot be decoded.
-fn icon_png<'a>(png: &'a [u8], view: &SlotView) -> Option<Cow<'a, [u8]>> {
+fn icon_png<'a>(png: &'a [u8], view: &SlotView, left: Option<Left>) -> Option<Cow<'a, [u8]>> {
     let covered = match view.status {
         Status::Unavailable => true,
         Status::Cooldown | Status::Active => view.fill > 0.0,
         Status::Ready | Status::Unknown => false,
     };
-    if !covered && view.badge.is_none() {
+    if !covered && view.badge.is_none() && left.is_none() {
         return Some(Cow::Borrowed(png));
     }
     let decoder = png::Decoder::new(std::io::Cursor::new(png));
@@ -308,6 +310,9 @@ fn icon_png<'a>(png: &'a [u8], view: &SlotView) -> Option<Cow<'a, [u8]>> {
     if let Some(b) = &view.badge {
         draw_badge(px, w, h, b);
     }
+    if let Some(left) = left {
+        draw_left(px, w, h, left);
+    }
     let mut out = Vec::new();
     {
         let mut enc = png::Encoder::new(&mut out, info.width, info.height);
@@ -316,6 +321,74 @@ fn icon_png<'a>(png: &'a [u8], view: &SlotView) -> Option<Cow<'a, [u8]>> {
         enc.write_header().ok()?.write_image_data(px).ok()?;
     }
     Some(Cow::Owned(out))
+}
+
+/// What a slot or setup key plays: after a press, the call-in typed or refused; and a cooldown over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Flash {
+    Launch,
+    Denied,
+    Ready,
+}
+
+const FLASH_FOR: Duration = Duration::from_millis(700);
+const FLASH_TICK: Duration = Duration::from_millis(50);
+const SUPER_YELLOW: [f32; 3] = [255.0, 233.0, 0.0];
+const HAZARD_BLACK: [f32; 3] = [20.0, 18.0, 12.0];
+const DENIED_RED: [f32; 3] = [220.0, 40.0, 30.0];
+const READY_GLOW: [f32; 3] = [255.0, 255.0, 238.0];
+
+/// The PNG data URL `url` with frame `t` (0 to 1) of `flash` over it: a launch glows yellow, then a ring spreads
+/// from the middle out to the edges; a refusal pulses red twice inside a hazard-striped border; a cooldown over
+/// glows pale while a ring closes in from the edges. None for an SVG.
+fn flash_png(url: &str, flash: Flash, t: f32) -> Option<String> {
+    let png = B64.decode(url.strip_prefix("data:image/png;base64,")?).ok()?;
+    let mut reader = png::Decoder::new(std::io::Cursor::new(&png)).read_info().ok()?;
+    let mut buf = vec![0u8; reader.output_buffer_size()?];
+    let info = reader.next_frame(&mut buf).ok()?;
+    if info.color_type != png::ColorType::Rgba || info.bit_depth != png::BitDepth::Eight {
+        return None;
+    }
+    let (w, h) = (info.width as usize, info.height as usize);
+    let px = &mut buf[..info.buffer_size()];
+    let half = w.min(h) as f32 / 2.0;
+    let stripe = (w / 9).max(1);
+    for y in 0..h {
+        for x in 0..w {
+            let p = &mut px[(y * w + x) * 4..(y * w + x) * 4 + 3];
+            // square distance from the middle: 0 there, `half` at the edges
+            let d = (x as f32 + 0.5 - w as f32 / 2.0).abs().max((y as f32 + 0.5 - h as f32 / 2.0).abs());
+            let (c, a) = match flash {
+                Flash::Launch => {
+                    let glow = (1.0 - t / 0.35).max(0.0) * 0.55;
+                    let ring = (1.0 - (d - t * half).abs() / (half * 0.14)).max(0.0) * (1.0 - t);
+                    (SUPER_YELLOW, glow.max(ring))
+                }
+                Flash::Ready => {
+                    let glow = (1.0 - t / 0.45).max(0.0) * 0.6;
+                    let ring = (1.0 - (d - (1.0 - t) * half).abs() / (half * 0.14)).max(0.0) * (1.0 - t * 0.5);
+                    if ring > glow { (SUPER_YELLOW, ring) } else { (READY_GLOW, glow) }
+                }
+                Flash::Denied => {
+                    let pulse = ((t * 2.0).fract() * std::f32::consts::PI).sin();
+                    if d > half * 0.84 {
+                        (if ((x + y) / stripe).is_multiple_of(2) { SUPER_YELLOW } else { HAZARD_BLACK }, pulse)
+                    } else {
+                        (DENIED_RED, 0.5 * pulse)
+                    }
+                }
+            };
+            for i in 0..3 {
+                p[i] = (p[i] as f32 * (1.0 - a) + c[i] * a).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let mut enc = png::Encoder::new(&mut out, info.width, info.height);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.write_header().ok()?.write_image_data(px).ok()?;
+    Some(data_url("image/png", &out))
 }
 
 /// What one place of a Stratagem Setup key shows: what its slot's own key would show.
@@ -398,9 +471,10 @@ fn setup_png(cells: &[(Cell, Option<Vec<u8>>)]) -> Vec<u8> {
 }
 
 /// Whether a press on a slot showing `v` is let through: not while cooling down (unless close enough to its end,
-/// see near_ready), unavailable, or already on its way.
+/// see near_ready), unavailable, or already on its way. A slot only read from the loadout screen always is: when the
+/// mission HUD can't be read, the game is the only judge left.
 fn callable(v: &SlotView, now: Instant) -> bool {
-    !matches!(v.status, Status::Cooldown | Status::Unavailable | Status::Active) || near_ready(v, now)
+    v.prefilled || !matches!(v.status, Status::Cooldown | Status::Unavailable | Status::Active) || near_ready(v, now)
 }
 
 const BADGE_BG: [f32; 3] = [232.0, 229.0, 206.0];
@@ -450,6 +524,82 @@ fn draw_badge(px: &mut [u8], w: usize, h: usize, b: &hd_scanner::engine::Badge) 
     }
 }
 
+const LEFT_HEIGHT: f32 = 0.42; // the seconds left's digits, as a share of the icon's height
+const LEFT_OUTLINE: f32 = 0.035; // the dark outline around them, as a share of the icon's height
+const OUTLINE: [f32; 3] = [20.0, 19.0, 14.0];
+
+/// The seconds a cooldown has left, large in the middle of the icon in the badge's digits, cream with a dark outline.
+/// The ink of `n` centred in a `w` x `h` box, put together from single digits: glyphs::render keeps each digit it
+/// drew, so a countdown costs ten slow drawings in all, not one a second (0.1 s each, on the thread that takes presses).
+fn number_ink(n: u32, w: usize, h: usize) -> Vec<f32> {
+    use hd_scanner::glyphs::{BOX, render};
+    let digits = n.to_string();
+    let cell = (h as f32 * BOX.0 / BOX.1).round() as usize;
+    let gap = (h as f32 * 1.6 / BOX.1).round() as usize;
+    let total = digits.len() * cell + (digits.len() - 1) * gap;
+    let x0 = (w as isize - total as isize) / 2;
+    let mut out = vec![0.0f32; w * h];
+    for (k, d) in digits.chars().enumerate() {
+        let ink = render(&d.to_string(), cell, h);
+        let at = x0 + (k * (cell + gap)) as isize;
+        for y in 0..h {
+            for x in 0..cell {
+                let to = at + x as isize;
+                if (0..w as isize).contains(&to) {
+                    out[y * w + to as usize] = ink[y * cell + x];
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Draws every digit once, off the main thread, so the first countdown doesn't wait for them.
+fn warm_digits() {
+    let dh = (ICON_SIZE as f32 * LEFT_HEIGHT).round() as usize;
+    let r = ((ICON_SIZE as f32 * LEFT_OUTLINE).round() as usize).max(1);
+    for n in 0..10 {
+        number_ink(n, ICON_SIZE.saturating_sub(4 * r), dh);
+    }
+}
+
+fn draw_left(px: &mut [u8], w: usize, h: usize, (secs, _): Left) {
+    let r = ((h as f32 * LEFT_OUTLINE).round() as usize).max(1);
+    let dh = (h as f32 * LEFT_HEIGHT).round() as usize;
+    let dw = w.saturating_sub(4 * r);
+    let (dx, dy) = ((w - dw) / 2, (h - dh) / 2);
+    let ink = number_ink(secs, dw, dh);
+    let at = |x: isize, y: isize| -> f32 {
+        let (x, y) = (x - dx as isize, y - dy as isize);
+        if x < 0 || y < 0 || x >= dw as isize || y >= dh as isize { 0.0 } else { ink[y as usize * dw + x as usize] }
+    };
+    let ri = r as isize;
+    for y in dy.saturating_sub(r)..(dy + dh + r).min(h) {
+        for x in dx.saturating_sub(r)..(dx + dw + r).min(w) {
+            let (xi, yi) = (x as isize, y as isize);
+            let t = at(xi, yi);
+            // the outline: the most ink within r pixels
+            let mut o = t;
+            for j in -ri..=ri {
+                for i in -ri..=ri {
+                    if i * i + j * j <= ri * ri {
+                        o = o.max(at(xi + i, yi + j));
+                    }
+                }
+            }
+            if o == 0.0 {
+                continue;
+            }
+            let p = &mut px[(y * w + x) * 4..(y * w + x) * 4 + 4];
+            for c in 0..3 {
+                let under = p[c] as f32 * (1.0 - o) + OUTLINE[c] * o;
+                p[c] = (under * (1.0 - t) + CREAM[c] * t) as u8;
+            }
+            p[3] = 255;
+        }
+    }
+}
+
 /// The game size the plugin found, and how, for the Scan key's panel.
 fn found_size((w, h): (usize, usize), source: Source) -> String {
     let how = match source {
@@ -475,11 +625,17 @@ fn near_ready(v: &SlotView, now: Instant) -> bool {
 }
 
 fn describe(l: &Loadout, names: &[String]) -> String {
+    let now = Instant::now();
+    // seconds to ready, "t" when from the status line's timer
+    let left = |r: &Option<engine::ReadyAt>| match r {
+        Some(r) => format!(" {:.0}s{}", r.at.saturating_duration_since(now).as_secs_f32(), if r.timed { "t" } else { "" }),
+        None => String::new(),
+    };
     l.iter()
         .enumerate()
         .map(|(k, v)| match v {
             None => format!("{}: ?", k + 1),
-            Some(v) => format!("{}: {} {:?} {:.0}%", k + 1, names[v.index], v.status, v.fill * 100.0),
+            Some(v) => format!("{}: {} {:?} {:.0}%{}", k + 1, names[v.index], v.status, v.fill * 100.0, left(&v.ready)),
         })
         .collect::<Vec<_>>()
         .join(" | ")
@@ -494,7 +650,10 @@ struct Plugin {
     setups: HashMap<Vec<Cell>, String>, // Stratagem Setup pictures, by what their places show
     frame: usize,                       // animation tick, every ANIM
     state: GameState,
-    standby: bool, // the game is not running
+    standby: bool,                              // the game is not running
+    seconds: bool,                              // cooling keys show the seconds left (Config::cooldown_seconds)
+    flashes: HashMap<String, (Flash, Instant)>, // keys playing a launch or a refusal, since when (see flash_png)
+    cooling: Vec<String>,                       // slot keys that showed a cooldown at the last tick
 }
 
 const ANIM: Duration = Duration::from_millis(200);
@@ -506,6 +665,8 @@ const MENU_SETTLE: Duration = Duration::from_secs(2); // after the HUD appears, 
 // the end is known, and only TIMER_SLACK of it is given away.
 const NEAR_READY: Duration = Duration::from_millis(1500);
 const TIMER_SLACK: Duration = Duration::from_millis(300);
+// A timed key counts down to 1, then shows ready and lets presses through for the timer's last second.
+const READY_EARLY: Duration = Duration::from_secs(1);
 // at mission start, the menu is tried every MENU_RETRY until it opens, MENU_TRIES times at most (about 20 s)
 const MENU_RETRY: Duration = Duration::from_secs(2);
 const MENU_TRIES: u32 = 10;
@@ -555,7 +716,7 @@ impl Plugin {
     /// been read once (it always lists Reinforce, SoS Beacon and Resupply before the loadout);
     /// past the last slot of a read menu it is blank.
     fn is_acquiring(&self, slot: usize) -> bool {
-        self.loadout.get(slot).is_none_or(|v| v.is_none()) && (self.loadout.len() < 4 || slot < self.loadout.len())
+        self.view(slot).is_none() && (self.loadout.len() < 4 || slot < self.loadout.len())
     }
 
     fn paint(&mut self, context: &str) -> Vec<Out> {
@@ -578,8 +739,7 @@ impl Plugin {
         }
         if key.action == SETUP {
             let places: Vec<Place> = key.loadout.iter().map(|&k| self.loadout_slot(k)).collect();
-            let views: Vec<Option<SlotView>> =
-                places.iter().map(|p| if let Place::At(s) = *p { self.loadout.get(s).cloned().flatten() } else { None }).collect();
+            let views: Vec<Option<SlotView>> = places.iter().map(|p| if let Place::At(s) = *p { self.view(s) } else { None }).collect();
             let id: Vec<Cell> = places
                 .iter()
                 .zip(&views)
@@ -590,37 +750,77 @@ impl Plugin {
                 })
                 .collect();
             if let Some(image) = self.setups.get(&id) {
-                return vec![set_image(context, image.clone())];
+                return vec![set_image(context, self.flashed(context, image.clone()))];
             }
             let cells: Vec<(Cell, Option<Vec<u8>>)> = id
                 .iter()
                 .zip(&views)
-                .map(|(cell, v)| (cell.clone(), v.as_ref().and_then(|v| icon_png(&self.catalog[v.index].png, v).map(Cow::into_owned))))
+                .map(|(cell, v)| {
+                    let left = if let Cell::Icon(k) = cell { k.4 } else { None };
+                    (cell.clone(), v.as_ref().and_then(|v| icon_png(&self.catalog[v.index].png, v, left).map(Cow::into_owned)))
+                })
                 .collect();
             let image = data_url("image/png", &setup_png(&cells));
-            self.setups.insert(id, image.clone());
-            return vec![set_image(context, image)];
+            // a picture counting down changes every second: not worth keeping
+            if !id.iter().any(|c| matches!(c, Cell::Icon(k) if k.4.is_some())) {
+                self.setups.insert(id, image.clone());
+            }
+            return vec![set_image(context, self.flashed(context, image))];
         }
         if key.action != SLOT {
             return vec![];
         }
         let (slot, show_name) = (key.slot, key.show_name);
-        match self.loadout.get(slot).cloned().flatten() {
+        match self.view(slot) {
             Some(v) => {
                 let id = self.icon_key(&v);
                 let png = &self.catalog[v.index].png;
-                let icon = self
-                    .icons
-                    .entry(id)
-                    .or_insert_with(|| icon_png(png, &v).map(|b| data_url("image/png", &b)).unwrap_or_else(blank))
-                    .clone();
+                let draw = || icon_png(png, &v, id.4).map(|b| data_url("image/png", &b)).unwrap_or_else(blank);
+                // a picture counting down changes every second: not worth keeping
+                let icon = if id.4.is_some() { draw() } else { self.icons.entry(id).or_insert_with(draw).clone() };
                 let title = if show_name { self.catalog[v.index].name.as_str() } else { "" };
-                vec![set_image(context, icon), set_title(context, title)]
+                vec![set_image(context, self.flashed(context, icon)), set_title(context, title)]
             }
             None => {
                 let image = if self.is_acquiring(slot) { acquiring(self.frame / 3 % 4, self.standby) } else { blank() };
                 vec![set_image(context, image), set_title(context, "")]
             }
+        }
+    }
+
+    /// Plays `flash` on a slot or setup key showing an icon; any other key gets Stream Deck's own check or alert.
+    fn flash(&mut self, context: &str, flash: Flash) -> Vec<Out> {
+        if self.keys.get(context).is_some_and(|k| k.action == SLOT || k.action == SETUP) {
+            self.flashes.insert(context.into(), (flash, Instant::now()));
+            let out = self.paint(context);
+            if out.iter().any(|m| matches!(m, MessageOut::SetImage { payload, .. } if payload.image.as_deref().is_some_and(|i| i.starts_with("data:image/png")))) {
+                return out;
+            }
+            self.flashes.remove(context);
+        }
+        let context = context.to_string();
+        match flash {
+            Flash::Launch => vec![MessageOut::ShowOk { context }],
+            Flash::Denied => vec![MessageOut::ShowAlert { context }],
+            Flash::Ready => vec![],
+        }
+    }
+
+    /// The slot keys whose cooldown ended since the last call: their keys show ready now, having shown a cooldown.
+    fn cooled(&mut self) -> Vec<String> {
+        let shows = |p: &Plugin, k: &Key, st: Status| k.action == SLOT && p.view(k.slot).is_some_and(|v| v.status == st);
+        let cooling: Vec<String> = self.keys.iter().filter(|(_, k)| shows(self, k, Status::Cooldown)).map(|(c, _)| c.clone()).collect();
+        let was = std::mem::replace(&mut self.cooling, cooling);
+        was.into_iter().filter(|c| self.keys.get(c).is_some_and(|k| shows(self, k, Status::Ready))).collect()
+    }
+
+    /// `image` with the frame of the flash `context` is playing, if any.
+    fn flashed(&self, context: &str, image: String) -> String {
+        match self.flashes.get(context) {
+            Some(&(f, at)) if at.elapsed() < FLASH_FOR => {
+                flash_png(&image, f, at.elapsed().as_secs_f32() / FLASH_FOR.as_secs_f32()).unwrap_or(image)
+            }
+            _ => image,
         }
     }
 
@@ -653,8 +853,47 @@ impl Plugin {
         if self.loadout.len() < MENU_OPEN_ROWS { Place::Waiting } else { Place::Missing }
     }
 
+    /// What slot `s` shows: nothing (searching) off the mission HUD, as on the ship, and unavailable while on its way.
+    /// Only the keys change: the slot keeps what it holds until the mission is forgotten (see Engine::update).
+    fn view(&self, s: usize) -> Option<SlotView> {
+        let v = self.loadout.get(s).cloned().flatten()?;
+        if self.state == GameState::Lobby && !v.prefilled {
+            return None;
+        }
+        if v.status == Status::Active {
+            return Some(SlotView { status: Status::Unavailable, fill: 1.0, ready: None, ..v });
+        }
+        if v.status == Status::Cooldown && v.ready.is_some_and(|r| r.timed && r.at.saturating_duration_since(Instant::now()) <= READY_EARLY)
+        {
+            return Some(SlotView { status: Status::Ready, fill: 0.0, ready: None, ..v });
+        }
+        Some(v)
+    }
+
+    /// What a cooling slot shows counting down, when the keys count down: None when not cooling or nearly done.
+    fn left(&self, v: &SlotView, now: Instant) -> Option<Left> {
+        let r = v.ready.filter(|_| self.seconds && v.status == Status::Cooldown)?;
+        // the game's "T-00:09" holds 9 until 9 s are left, and the end is its timer's 0 (see engine TIMER_ROUNDING)
+        let secs = r.at.saturating_duration_since(now).as_secs_f32().floor() as u32;
+        (secs > 0).then_some((secs, r.timed))
+    }
+
+    /// Whether a key shows a countdown, to repaint it every second.
+    fn counts_down(&self, k: &Key) -> bool {
+        // the raw slot, not its view: a key turned ready early (READY_EARLY) still needs that one repaint
+        let shows = |s: usize| {
+            self.view(s).is_some()
+                && self.loadout.get(s).cloned().flatten().is_some_and(|v| v.status == Status::Cooldown && v.ready.is_some())
+        };
+        match k.action.as_str() {
+            SLOT => shows(k.slot),
+            SETUP => k.loadout.iter().any(|&n| matches!(self.loadout_slot(n), Place::At(s) if shows(s))),
+            _ => false,
+        }
+    }
+
     fn icon_key(&self, v: &SlotView) -> IconKey {
-        (v.index, v.status, (v.fill * 72.0).round() as u8, v.badge.as_ref().map_or(0, |b| b.hash))
+        (v.index, v.status, (v.fill * 72.0).round() as u8, v.badge.as_ref().map_or(0, |b| b.hash), self.left(v, Instant::now()))
     }
 
     fn paint_where(&mut self, keep: impl Fn(&Key) -> bool) -> Vec<Out> {
@@ -709,10 +948,21 @@ impl Plugin {
 
 /// Scans on its own thread. Sends the loadout whenever what a key would show changes (including
 /// cooldown progress drained by the clock while the menu is closed). Survives a scan that panics.
-fn scan_thread(engine: Arc<Mutex<Engine>>, cfg: Arc<Mutex<Config>>, tx: mpsc::UnboundedSender<Event>, names: Vec<String>, wake: Arc<Wake>) {
+/// `by_hand` are the settings as saved; `cfg` the ones in effect, with the game's key bindings where they are followed.
+fn scan_thread(
+    engine: Arc<Mutex<Engine>>,
+    cfg: Arc<Mutex<Config>>,
+    by_hand: Arc<Mutex<Config>>,
+    tx: mpsc::UnboundedSender<Event>,
+    names: Vec<String>,
+    wake: Arc<Wake>,
+) {
+    let (mut keys_read, mut last_keys): (Option<Instant>, Option<Option<hd_scanner::game_settings::GameKeys>>) = (None, None);
     let mut last: Loadout = Vec::new();
     let (mut last_err, mut was_state): (Option<String>, Option<GameState>) = (None, None);
-    let mut last_source = None;
+    let mut last_source = (None, None);
+    let mut last_scale = None;
+    let mut last_hud = None;
     let (mut mission_since, mut menu_tries, mut menu_tried): (Option<Instant>, u32, Option<Instant>) = (None, 0, None);
     let mut expected = false; // the mission under way was expected from the loadout screen
     let mut menu_skip: Option<String> = None; // why the last mission-start menu read was refused, logged once
@@ -720,6 +970,23 @@ fn scan_thread(engine: Arc<Mutex<Engine>>, cfg: Arc<Mutex<Config>>, tx: mpsc::Un
     let (mut running, mut looked): (Option<bool>, Option<Instant>) = (None, None);
     let mut card_read: Option<Instant> = None;
     loop {
+        // the key bindings can change while the game is closed too (another PC, through Steam's cloud)
+        if keys_read.is_none_or(|t| t.elapsed() >= GAME_POLL) {
+            keys_read = Some(Instant::now());
+            let mut e = engine.lock().unwrap_or_else(|p| p.into_inner());
+            e.poll_game_settings();
+            let keys = e.game_keys();
+            drop(e);
+            if last_keys.as_ref() != Some(&keys) {
+                match &keys {
+                    Some(k) => log(format!("game key bindings: {k:?}")),
+                    None => log("game key bindings: not found"),
+                }
+                let saved = by_hand.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                *cfg.lock().unwrap_or_else(|e| e.into_inner()) = saved.with_game_keys(keys.as_ref());
+                last_keys = Some(keys);
+            }
+        }
         let c = cfg.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let t = Instant::now();
         // standby while the game is not running: no capture at all, only a process check now and then
@@ -767,9 +1034,25 @@ fn scan_thread(engine: Arc<Mutex<Engine>>, cfg: Arc<Mutex<Config>>, tx: mpsc::Un
                     Err(_) => log("loadout screen read panicked; carrying on"),
                 }
             }
-            if e.source != last_source {
-                log(format!("game position from {:?}", e.source));
-                last_source = e.source;
+            if (e.source, e.measured) != last_source {
+                let size = e.measured.map_or(String::new(), |(w, h)| format!(", {w}x{h}"));
+                let set = c.game_size().map_or(String::new(), |(w, h)| format!(" (Game resolution set to {w}x{h})"));
+                log(format!("game position from {:?}{size}{set}", e.source));
+                last_source = (e.source, e.measured);
+            }
+            if e.game_hud() != last_hud {
+                if let Some(h) = e.game_hud() {
+                    let curve = if h.curve > 0.0 { "; flattening the curved HUD before reading it" } else { "" };
+                    log(format!("game HUD settings: scale {:.2}, curve {:.1}{curve}", h.scale, h.curve));
+                }
+                last_hud = e.game_hud();
+            }
+            if e.hud_scale != last_scale {
+                if let Some(s) = e.hud_scale {
+                    let used = if c.read_game_settings { "reading at it" } else { "the HUD scale is set by hand, so that one is used" };
+                    log(format!("HUD scale found on screen: {s:.2}; {used}"));
+                }
+                last_scale = e.hud_scale;
             }
             (e.loadout(), e.chosen(), e.scan_ms, e.last_error.clone(), e.game_state(), e.mission_slots(), e.mission_expected())
         };
@@ -934,14 +1217,17 @@ async fn main() {
     let names: Vec<String> = catalog.iter().map(|s| s.name.clone()).collect();
     log(format!("loaded {} stratagems", catalog.len()));
     let cfg = Arc::new(Mutex::new(Config::default()));
+    let by_hand = Arc::new(Mutex::new(Config::default()));
     let (tx, mut rx) = mpsc::unbounded_channel::<Event>();
     let wake = Arc::new(Wake::default());
     {
         let (engine, cfg, tx, wake) = (engine.clone(), cfg.clone(), tx.clone(), wake.clone());
-        std::thread::spawn(move || scan_thread(engine, cfg, tx, names, wake));
+        let by_hand = by_hand.clone();
+        std::thread::spawn(move || scan_thread(engine, cfg, by_hand, tx, names, wake));
     }
 
     let _ = sink.send(MessageOut::GetGlobalSettings { context: uuid.clone() }).await;
+    std::thread::spawn(warm_digits);
     let mut record = KeyRecord::open(&dir);
     let mut p = Plugin {
         keys: HashMap::new(),
@@ -953,8 +1239,18 @@ async fn main() {
         frame: 0,
         state: GameState::Missing,
         standby: false,
+        seconds: true,
+        flashes: HashMap::new(),
+        cooling: Vec::new(),
     };
+    let mut panel_said = String::new(); // what the Scan key's panel was last told, to log it once
     let mut anim = tokio::time::interval(ANIM);
+    // after a stall (Stream Deck slow to take pictures), ticks caught up in a burst would race the animations
+    anim.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut flash_tick = tokio::time::interval(FLASH_TICK);
+    flash_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    // what each key last got, (context, is title) -> value: Stream Deck falls behind if sent the same again and again
+    let mut shown: HashMap<(String, bool), String> = HashMap::new();
 
     loop {
         let out: Vec<Out> = tokio::select! {
@@ -970,24 +1266,54 @@ async fn main() {
                 Some(Ok(m)) => match m {
                     Message::WillAppear { action, context, payload, .. } => {
                         record.place(&context, payload.coordinates.as_ref());
+                        shown.retain(|(c, _), _| *c != context);
                         p.register(&action, &context, &payload.settings)
                     }
-                    Message::DidReceiveSettings { action, context, payload, .. } => p.register(&action, &context, &payload.settings),
+                    Message::DidReceiveSettings { action, context, payload, .. } => {
+                        shown.retain(|(c, _), _| *c != context);
+                        p.register(&action, &context, &payload.settings)
+                    }
                     Message::WillDisappear { context, .. } => {
+                        shown.retain(|(c, _), _| *c != context);
                         p.keys.remove(&context);
                         vec![]
                     }
                     Message::DidReceiveGlobalSettings { payload } => {
-                        *cfg.lock().unwrap() = Config::from_json(&payload.settings);
+                        let saved = Config::from_json(&payload.settings);
+                        let keys = engine.lock().unwrap_or_else(|p| p.into_inner()).game_keys();
+                        *by_hand.lock().unwrap() = saved.clone();
+                        *cfg.lock().unwrap() = saved.with_game_keys(keys.as_ref());
                         log(format!("settings: {:?}", cfg.lock().unwrap()));
-                        vec![]
+                        let seconds = cfg.lock().unwrap().cooldown_seconds;
+                        if seconds != p.seconds {
+                            p.seconds = seconds;
+                            p.paint_slots()
+                        } else {
+                            vec![]
+                        }
                     }
                     // the Scan key's panel shows the game size the plugin found, next to the size setting
-                    Message::PropertyInspectorDidAppear { action, context, .. } if action == SCAN => {
-                        let e = engine.lock().unwrap_or_else(|p| p.into_inner());
+                    // also asked for every two seconds while the panel is open, to follow the game's settings
+                    Message::PropertyInspectorDidAppear { action, context, .. } | Message::SendToPlugin { action, context, .. }
+                        if action == SCAN =>
+                    {
+                        let c = cfg.lock().unwrap().clone();
+                        let mut e = engine.lock().unwrap_or_else(|p| p.into_inner());
                         let detected = if p.standby { None } else { e.measured.zip(e.source).map(|(size, source)| found_size(size, source)) };
+                        let (file, scale, curve, size) = e.hud_in_use(&c);
+                        let keys = e.game_keys().map(|k| {
+                            json!({ "menu_key": k.menu_key, "menu_mode": k.menu_mode, "up": k.up, "down": k.down, "left": k.left, "right": k.right, "throw_key": k.throw_key })
+                        });
                         drop(e);
-                        vec![MessageOut::SendToPropertyInspector { action, context, payload: json!({ "detected": detected }) }]
+                        let size = size.map(|(w, h)| format!("{w}x{h}"));
+                        let hud = json!({ "file": file, "scale": scale, "curve": curve, "size": size, "keys": keys });
+                        // asked every two seconds: said once per change
+                        let said = format!("{detected:?} {hud}");
+                        if said != panel_said {
+                            log(format!("panel told: game size {detected:?}, game settings {hud}"));
+                            panel_said = said;
+                        }
+                        vec![MessageOut::SendToPropertyInspector { action, context, payload: json!({ "detected": detected, "hud": hud }) }]
                     }
                     Message::KeyDown { action, context, .. } => {
                         record.write("press", &context, &action);
@@ -996,28 +1322,33 @@ async fn main() {
                         match action.as_str() {
                             SLOT => {
                                 let slot = p.keys.get(&context).map_or(usize::MAX, |k| k.slot);
-                                match p.loadout.get(slot).cloned().flatten() {
+                                match p.view(slot) {
                                     // nothing there, or the game would refuse it right now
-                                    None => vec![MessageOut::ShowAlert { context }],
+                                    None => p.flash(&context, Flash::Denied),
                                     // a cooldown about to end lets the press through (see NEAR_READY)
-                                    Some(v) if !callable(&v, Instant::now()) => {
+                                    Some(v) if !c.no_cooldown_lock && !callable(&v, Instant::now()) => {
                                         let left = v.ready.map_or(String::new(), |r| {
                                             let secs = r.at.saturating_duration_since(Instant::now()).as_secs_f32();
                                             format!(", {secs:.1} s left by {}", if r.timed { "the timer" } else { "the fill" })
                                         });
                                         log(format!("slot {} pressed while {:?}{left}", slot + 1, v.status));
-                                        vec![MessageOut::ShowAlert { context }]
+                                        p.flash(&context, Flash::Denied)
                                     }
                                     Some(v) => {
                                         let code = v.code.clone().unwrap_or_else(|| p.catalog[v.index].code.clone());
                                         let shown = if v.code.is_some() { ", as the menu shows it" } else { "" };
-                                        log(format!("calling {} ({code}{shown})", p.catalog[v.index].name));
+                                        // not ready as read, and sent anyway (no cooldown lock): the game may well refuse
+                                        // it, so nothing is thrown after it and the slot keeps its status
+                                        let sure = callable(&v, Instant::now());
+                                        let unsure = if sure { String::new() } else { format!(", while {:?}: no cooldown lock", v.status) };
+                                        log(format!("calling {} ({code}{shown}){unsure}", p.catalog[v.index].name));
                                         let (engine, wake) = (engine.clone(), wake.clone());
                                         tokio::task::spawn_blocking(move || {
-                                            let result = engine::fire(&code, &c, c.auto_throw);
+                                            let open = c.menu_mode != "hold" && engine.lock().unwrap_or_else(|p| p.into_inner()).menu_showing(&c);
+                                            let result = engine::fire(&code, &c, c.auto_throw && sure, open);
                                             if result.is_ok() {
                                                 let mut e = engine.lock().unwrap_or_else(|p| p.into_inner());
-                                                if e.mark_called(v.index) {
+                                                if sure && e.mark_called(v.index) {
                                                     let _ = tx.send(Event::Loadout(e.loadout(), e.chosen()));
                                                 }
                                                 drop(e);
@@ -1036,16 +1367,16 @@ async fn main() {
                                 let now = Instant::now();
                                 let calls: Vec<(usize, String, String)> = picked
                                     .iter()
-                                    .filter_map(|&k| if let Place::At(s) = p.loadout_slot(k) { p.loadout.get(s).cloned().flatten() } else { None })
+                                    .filter_map(|&k| if let Place::At(s) = p.loadout_slot(k) { p.view(s) } else { None })
                                     .filter(|v| callable(v, now))
                                     .map(|v| (v.index, v.code.unwrap_or_else(|| p.catalog[v.index].code.clone()), p.catalog[v.index].name.clone()))
                                     .collect();
                                 if c.throw_key.is_empty() {
                                     log("stratagem setup refused: it throws each stratagem, so it needs the throw key (set it on the Scan key)");
-                                    vec![MessageOut::ShowAlert { context }]
+                                    p.flash(&context, Flash::Denied)
                                 } else if calls.is_empty() {
                                     log("stratagem setup refused: none of its stratagems is ready");
-                                    vec![MessageOut::ShowAlert { context }]
+                                    p.flash(&context, Flash::Denied)
                                 } else {
                                     log(format!(
                                         "stratagem setup: calling {}",
@@ -1058,7 +1389,8 @@ async fn main() {
                                             if k > 0 {
                                                 std::thread::sleep(SETUP_GAP);
                                             }
-                                            result = engine::fire(code, &c, true);
+                                            let open = c.menu_mode != "hold" && engine.lock().unwrap_or_else(|p| p.into_inner()).menu_showing(&c);
+                                            result = engine::fire(code, &c, true, open);
                                             if result.is_err() {
                                                 break;
                                             }
@@ -1118,7 +1450,17 @@ async fn main() {
                 },
             },
             Some(ev) = rx.recv() => match ev {
-                Event::Loadout(l, chosen) => {
+                Event::Loadout(mut l, mut chosen) => {
+                    // readings queue up while Stream Deck takes the pictures: only the newest is drawn
+                    while let Ok(next) = rx.try_recv() {
+                        match next {
+                            Event::Loadout(nl, nc) => (l, chosen) = (nl, nc),
+                            other => {
+                                let _ = tx.send(other);
+                                break;
+                            }
+                        }
+                    }
                     if l != p.loadout || chosen != p.chosen {
                         p.loadout = l;
                         p.chosen = chosen;
@@ -1128,22 +1470,28 @@ async fn main() {
                     }
                 }
                 Event::State(s) => {
-                    p.state = s;
-                    p.paint_where(|k| k.action == SCAN)
+                    let lobby = |s: GameState| s == GameState::Lobby;
+                    let was = std::mem::replace(&mut p.state, s);
+                    // the slots grey out on leaving the mission HUD, and come back on returning to it
+                    if lobby(was) != lobby(s) { p.paint_where(|_| true) } else { p.paint_where(|k| k.action == SCAN) }
                 }
                 Event::Standby(on) => {
                     p.standby = on;
                     p.paint_where(|_| true)
                 }
-                Event::Done { context, result: Ok(()) } => vec![MessageOut::ShowOk { context }],
+                Event::Done { context, result: Ok(()) } => p.flash(&context, Flash::Launch),
                 Event::Done { context, result: Err(e) } => {
                     log(format!("key action failed: {e}"));
-                    vec![
-                        MessageOut::ShowAlert { context },
-                        MessageOut::LogMessage { payload: LogMessagePayload { message: format!("hd2-plugin: {e}") } },
-                    ]
+                    let mut out = p.flash(&context, Flash::Denied);
+                    out.push(MessageOut::LogMessage { payload: LogMessagePayload { message: format!("hd2-plugin: {e}") } });
+                    out
                 }
             },
+            _ = flash_tick.tick(), if !p.flashes.is_empty() => {
+                let playing: Vec<String> = p.flashes.keys().cloned().collect();
+                p.flashes.retain(|_, (_, at)| at.elapsed() < FLASH_FOR);
+                playing.iter().flat_map(|c| p.paint(c)).collect()
+            }
             _ = anim.tick() => {
                 p.frame += 1;
                 // build.ps1 renames the running exe aside and puts a new build in its place: hand over to it
@@ -1160,14 +1508,33 @@ async fn main() {
                 let (state, standby) = (p.state, p.standby);
                 let acquiring: Vec<usize> = (0..SLOT_MAX).filter(|&s| p.is_acquiring(s)).collect();
                 let waiting: Vec<usize> = (0..LOADOUT_SIZE).filter(|&k| p.loadout_slot(k) == Place::Waiting).collect();
-                p.paint_where(|k| {
+                let mut out = p.paint_where(|k| {
                     (k.action == SCAN && !standby && state != GameState::Missing)
                         || (step_acquiring && k.action == SLOT && acquiring.contains(&k.slot))
                         || (step_acquiring && k.action == SETUP && k.loadout.iter().any(|n| waiting.contains(n)))
-                })
+                });
+                {
+                    let counting: Vec<String> = p.keys.iter().filter(|(_, k)| p.counts_down(k)).map(|(c, _)| c.clone()).collect();
+                    out.extend(counting.iter().flat_map(|c| p.paint(c)));
+                }
+                for c in p.cooled() {
+                    out.extend(p.flash(&c, Flash::Ready));
+                }
+                out
             }
         };
         for m in out {
+            let last = match &m {
+                MessageOut::SetImage { context, payload } => Some(((context.clone(), false), payload.image.clone().unwrap_or_default())),
+                MessageOut::SetTitle { context, payload } => Some(((context.clone(), true), payload.title.clone().unwrap_or_default())),
+                _ => None,
+            };
+            if let Some((k, v)) = last {
+                if shown.get(&k) == Some(&v) {
+                    continue;
+                }
+                shown.insert(k, v);
+            }
             record.sent(&m);
             if sink.send(m).await.is_err() {
                 log("send to Stream Deck failed; exiting");
@@ -1197,7 +1564,7 @@ mod tests {
     }
 
     fn sv(index: usize, status: Status, fill: f32, badge: Option<Badge>) -> SlotView {
-        SlotView { index, status, fill, badge, ready: None, code: None }
+        SlotView { index, status, fill, badge, ready: None, code: None, prefilled: false }
     }
 
     fn plugin(loadout: Loadout) -> Plugin {
@@ -1212,6 +1579,9 @@ mod tests {
             frame: 0,
             state: GameState::Missing,
             standby: false,
+            seconds: true,
+            flashes: HashMap::new(),
+            cooling: Vec::new(),
         }
     }
 
@@ -1283,6 +1653,43 @@ mod tests {
         assert_eq!(describe(&l, &names), "1: Reinforce Ready 0% | 2: ? | 3: Orbital Laser Cooldown 50%");
         assert_eq!(describe(&vec![Some(sv(1, Status::Unavailable, 1.0, None))], &names), "1: Orbital Laser Unavailable 100%");
         assert_eq!(describe(&vec![], &names), "");
+    }
+
+    #[test]
+    fn a_flash_draws_over_the_icon_and_ends() {
+        let url = data_url("image/png", &icon());
+        for flash in [Flash::Launch, Flash::Denied, Flash::Ready] {
+            let mid = flash_png(&url, flash, 0.25).expect("drawn");
+            let (w, h, px) = decode(&B64.decode(mid.strip_prefix("data:image/png;base64,").unwrap()).unwrap());
+            assert_eq!((w, h), (144, 144), "{flash:?}");
+            assert_ne!(px, decode(&icon()).2, "{flash:?}: something drawn");
+        }
+        assert_eq!(flash_png("data:image/svg+xml;base64,", Flash::Launch, 0.5), None, "an SVG is left alone");
+        let mut p = plugin(vec![Some(sv(0, Status::Ready, 0.0, None))]);
+        p.register(SLOT, "k", &json!({ "slot": 1 }));
+        p.register(SCAN, "scan", &json!({}));
+        assert!(matches!(p.flash("k", Flash::Launch)[0], MessageOut::SetImage { .. }));
+        assert!(matches!(p.flash("scan", Flash::Launch)[..], [MessageOut::ShowOk { .. }]), "Stream Deck's check on other keys");
+        p.flashes.insert("k".into(), (Flash::Launch, Instant::now() - FLASH_FOR));
+        assert_eq!(p.flashed("k", "x".into()), "x", "over");
+        assert!(p.flash("scan", Flash::Ready).is_empty(), "nothing of Stream Deck's for a cooldown over");
+    }
+
+    #[test]
+    fn a_key_whose_cooldown_ends_is_told_once() {
+        let mut p = plugin(vec![Some(sv(0, Status::Cooldown, 0.5, None)), Some(sv(0, Status::Ready, 0.0, None))]);
+        p.state = GameState::Mission;
+        p.register(SLOT, "a", &json!({ "slot": 1 }));
+        p.register(SLOT, "b", &json!({ "slot": 2 }));
+        assert!(p.cooled().is_empty(), "still cooling");
+        p.loadout[0] = Some(sv(0, Status::Ready, 0.0, None));
+        assert_eq!(p.cooled(), ["a"], "the one that was cooling, not the one ready all along");
+        assert!(p.cooled().is_empty(), "once");
+        // called in again, then the ship: a key that stops showing a cooldown without showing ready says nothing
+        p.loadout[0] = Some(sv(0, Status::Cooldown, 0.5, None));
+        p.cooled();
+        p.state = GameState::Lobby;
+        assert!(p.cooled().is_empty());
     }
 
     #[test]
@@ -1358,15 +1765,15 @@ mod tests {
             sv(0, Status::Cooldown, 0.0, None),
             sv(0, Status::Active, 0.0, None),
         ] {
-            let out = icon_png(&file, &v).expect("the icon");
+            let out = icon_png(&file, &v, None).expect("the icon");
             assert!(matches!(out, Cow::Borrowed(b) if std::ptr::eq(b, &file[..])), "{v:?}: not the very same bytes");
         }
         // a broken picture goes through when nothing is drawn on it, and gives none to draw on
-        assert_eq!(icon_png(b"not a png", &sv(0, Status::Ready, 0.0, None)).as_deref(), Some(&b"not a png"[..]));
-        assert_eq!(icon_png(b"not a png", &sv(0, Status::Unavailable, 1.0, None)), None);
+        assert_eq!(icon_png(b"not a png", &sv(0, Status::Ready, 0.0, None), None).as_deref(), Some(&b"not a png"[..]));
+        assert_eq!(icon_png(b"not a png", &sv(0, Status::Unavailable, 1.0, None), None), None);
         // not 8-bit RGBA: passed through untouched rather than drawn on
         let grey = Data::Embedded.read("status/arrow_up.png").expect("built in");
-        assert_eq!(icon_png(&grey, &sv(0, Status::Cooldown, 0.5, None)).as_deref(), Some(&grey[..]));
+        assert_eq!(icon_png(&grey, &sv(0, Status::Cooldown, 0.5, None), None).as_deref(), Some(&grey[..]));
     }
 
     /// Each key shows its stratagem's icon as the matcher draws it from the game's texture, 144x144, as
@@ -1400,7 +1807,7 @@ mod tests {
             (Status::Unavailable, 0.4, 0..h, 0..0),
         ];
         for (status, f, covered, clean) in cases {
-            let (ow, oh, px) = decode(&icon_png(&icon(), &sv(0, status, f, None)).expect("drawn"));
+            let (ow, oh, px) = decode(&icon_png(&icon(), &sv(0, status, f, None), None).expect("drawn"));
             assert_eq!((ow, oh), (w, h), "{status:?}: same size as the icon");
             for y in 0..h {
                 for x in 0..w {
@@ -1422,7 +1829,7 @@ mod tests {
         let (w, h, src) = decode(&icon());
         // a 3x5 block of ink stands in for a digit
         let badge = Badge { hash: 7, w: 3, h: 5, bits: Arc::new(vec![true; 15]), number: None };
-        let (_, _, px) = decode(&icon_png(&icon(), &sv(0, Status::Ready, 0.0, Some(badge))).expect("drawn"));
+        let (_, _, px) = decode(&icon_png(&icon(), &sv(0, Status::Ready, 0.0, Some(badge)), None).expect("drawn"));
         // (3 + 2 * 7) x (5 + 2 * 5) game pixels at 144 / 57 key pixels each
         let (bw, bh) = (43, 38);
         let at = |x: usize, y: usize| &px[(y * w + x) * 4..(y * w + x) * 4 + 4];
@@ -1445,7 +1852,7 @@ mod tests {
         let (w, h, src) = decode(&icon());
         // a "1" of the game's size (8x14 at 1440p): drawn as the glyph, not as the blocks of the capture
         let badge = Badge { hash: 1, w: 8, h: 14, bits: Arc::new(vec![false; 112]), number: Some("1".into()) };
-        let (_, _, px) = decode(&icon_png(&icon(), &sv(0, Status::Ready, 0.0, Some(badge))).expect("drawn"));
+        let (_, _, px) = decode(&icon_png(&icon(), &sv(0, Status::Ready, 0.0, Some(badge)), None).expect("drawn"));
         let at = |x: usize, y: usize| -> [u8; 3] { std::array::from_fn(|c| px[(y * w + x) * 4 + c]) };
         let (bw, bh) = (((8.0 + 14.0) * 144.0 / 57.0_f32).round() as usize, ((14.0 + 10.0) * 144.0 / 57.0_f32).round() as usize);
         let (ox, oy) = (w - bw, h - bh);
@@ -1503,6 +1910,7 @@ mod tests {
                     badge: None,
                     ready: None,
                     code: None,
+                    prefilled: false,
                 })
             })
             .collect();
@@ -1643,15 +2051,80 @@ mod tests {
     }
 
     #[test]
+    fn off_the_mission_hud_a_slot_read_in_the_mission_shows_searching() {
+        let mut p =
+            plugin(vec![Some(sv(0, Status::Ready, 0.0, None)), Some(SlotView { prefilled: true, ..sv(0, Status::Unknown, 0.0, None) })]);
+        p.state = GameState::Mission;
+        assert_eq!(p.view(0).map(|v| v.status), Some(Status::Ready));
+        p.state = GameState::Lobby;
+        assert!(p.view(0).is_none() && p.is_acquiring(0));
+        assert_eq!(p.view(1).map(|v| v.status), Some(Status::Unknown), "a slot from the loadout screen is shown as it is");
+        assert_eq!(p.loadout[0].as_ref().map(|v| v.status), Some(Status::Ready), "what it holds is kept");
+    }
+
+    #[test]
+    fn a_stratagem_on_its_way_shows_grey_until_its_cooldown_starts() {
+        let mut p = plugin(vec![Some(sv(0, Status::Active, 0.3, None)), Some(sv(0, Status::Cooldown, 0.9, None))]);
+        p.state = GameState::Mission;
+        assert_eq!(p.view(0).map(|v| (v.status, v.fill)), Some((Status::Unavailable, 1.0)));
+        assert_eq!(p.view(1).map(|v| v.status), Some(Status::Cooldown));
+    }
+
+    #[test]
+    fn a_number_is_put_together_from_its_digits_centred() {
+        let (w, h) = (124, 60);
+        let cols = |n: u32| -> Vec<usize> {
+            let ink = number_ink(n, w, h);
+            (0..w).filter(|&x| (0..h).any(|y| ink[y * w + x] > 0.5)).collect()
+        };
+        for n in [7, 42, 215] {
+            let c = cols(n);
+            let (lo, hi) = (c[0], c[c.len() - 1]);
+            assert!((lo as isize - (w - 1 - hi) as isize).abs() <= 4, "{n}: ink from {lo} to {hi} of {w}");
+        }
+        assert!(cols(42).len() > cols(7).len() && cols(215).len() > cols(42).len(), "more digits, more ink");
+        assert_eq!(number_ink(88, w, h), number_ink(88, w, h));
+    }
+
+    #[test]
+    fn a_cooling_key_counts_its_seconds_down_unless_turned_off() {
+        let now = Instant::now();
+        let cooling = |ms: u64, timed: bool| SlotView {
+            ready: Some(engine::ReadyAt { at: now + Duration::from_millis(ms), timed }),
+            ..sv(0, Status::Cooldown, 0.5, None)
+        };
+        let mut p = plugin(vec![]);
+        assert_eq!(p.left(&cooling(44_600, true), now), Some((44, true)), "whole seconds, as the game's timer shows them");
+        assert_eq!(p.left(&cooling(44_600, false), now), Some((44, false)), "an estimate from the fill");
+        assert_eq!(p.left(&cooling(900, true), now), None, "under a second: nothing to count");
+        assert_eq!(p.left(&sv(0, Status::Ready, 0.0, None), now), None);
+        p.seconds = false;
+        assert_eq!(p.left(&cooling(44_600, true), now), None);
+    }
+
+    #[test]
+    fn the_seconds_left_are_drawn_in_the_middle_of_the_icon() {
+        let v = sv(0, Status::Cooldown, 0.5, None);
+        let (w, h, plain) = decode(&icon_png(&icon(), &v, None).expect("drawn"));
+        let (_, _, counted) = decode(&icon_png(&icon(), &v, Some((45, true))).expect("drawn"));
+        let row = |px: &[u8], y: usize| -> f32 { (0..w).map(|x| px[(y * w + x) * 4] as f32).sum::<f32>() / w as f32 };
+        assert_eq!(row(&counted, 2), row(&plain, 2), "the top is left alone");
+        let cream = (0..w).filter(|&x| counted[(h / 2 * w + x) * 4] as f32 == CREAM[0]).count();
+        assert!(cream > w / 10, "cream digits across the middle row: {cream} pixels");
+    }
+
+    #[test]
     fn a_press_goes_through_unless_the_stratagem_is_busy() {
         let now = Instant::now();
-        let v = |status: Status| SlotView { index: 0, status, fill: 0.5, badge: None, ready: None, code: None };
+        let v = |status: Status| SlotView { index: 0, status, fill: 0.5, badge: None, ready: None, code: None, prefilled: false };
         assert!(callable(&v(Status::Ready), now) && callable(&v(Status::Unknown), now));
         for status in [Status::Cooldown, Status::Unavailable, Status::Active] {
             assert!(!callable(&v(status), now), "{status:?}");
         }
         let ending = SlotView { ready: Some(engine::ReadyAt { at: now + Duration::from_millis(200), timed: true }), ..v(Status::Cooldown) };
         assert!(callable(&ending, now), "the last moment of a cooldown read on screen");
+        let guessed = SlotView { prefilled: true, ..v(Status::Unavailable) };
+        assert!(callable(&guessed, now), "only the loadout screen said unavailable");
     }
 
     #[test]
@@ -1754,6 +2227,9 @@ mod tests {
             frame: 0,
             state: GameState::Missing,
             standby: true,
+            seconds: true,
+            flashes: HashMap::new(),
+            cooling: Vec::new(),
         };
         p.register(SCAN, "scan", &json!({}));
         p.register(CLEAR, "clear", &json!({}));
@@ -1763,25 +2239,37 @@ mod tests {
         // the loadout's second and third stratagems: the Quasar Cannon and the Warp Pack
         p.register(SETUP, "setup", &json!({ "loadout": [2, 3] }));
         let mut frames: Vec<Value> = Vec::new();
-        let mut shoot = |p: &mut Plugin, pressed: Option<usize>| {
+        // the flashes playing, as (key, which, the frame it started at): a flash runs on the clock, and the frames
+        // here are drawn all at once, so each is set to the age it has at its frame
+        let mut flashing: Vec<(&str, Flash, usize)> = Vec::new();
+        let shot = std::cell::Cell::new(0usize); // frames drawn so far
+        let mut shoot = |p: &mut Plugin, pressed: Option<usize>, flashing: &[(&str, Flash, usize)]| {
             p.frame += 1;
+            p.flashes.clear();
+            for &(key, flash, start) in flashing {
+                let age = ANIM * (frames.len() - start) as u32;
+                if age < FLASH_FOR {
+                    p.flashes.insert(key.into(), (flash, Instant::now() - age));
+                }
+            }
             let images: Vec<String> = keys.iter().map(|k| image_of(&p.paint(k)[0]).to_string()).collect();
             frames.push(json!({ "keys": images, "pressed": pressed }));
+            shot.set(frames.len());
         };
 
         // the game is closed: a start button, grey keys; then the start button is pressed
         for i in 0..8 {
-            shoot(&mut p, (i == 7).then_some(0));
+            shoot(&mut p, (i == 7).then_some(0), &flashing);
         }
         // the game runs, on the ship: yellow radar, the slots wait for a loadout
         (p.standby, p.state) = (false, GameState::Lobby);
         for _ in 0..12 {
-            shoot(&mut p, None);
+            shoot(&mut p, None, &flashing);
         }
         // a mission starts: green radar; the menu is read once and the keys fill
         p.state = GameState::Mission;
         for _ in 0..4 {
-            shoot(&mut p, None);
+            shoot(&mut p, None, &flashing);
         }
         let ready = |index: usize, badge: Option<Badge>| Some(sv(index, Status::Ready, 0.0, badge));
         let mut loadout = vec![
@@ -1795,40 +2283,52 @@ mod tests {
         ];
         p.loadout = loadout.clone();
         for _ in 0..8 {
-            shoot(&mut p, None);
+            shoot(&mut p, None, &flashing);
         }
         // the Orbital Laser is called in from its key, then the Setup key calls the Quasar Cannon and, a throw later,
-        // the Warp Pack: each on its way (fill from the top), then cooling down (fill from the bottom, sped up here)
-        let flight = |t: i32, start: i32, flying: i32, cooling: i32| -> Option<(Status, f32)> {
+        // the Warp Pack: each grey while on its way, then cooling down (fill from the bottom and seconds left, sped
+        // up here: a frame counts for two seconds). A press on the cooling laser is refused.
+        let flight = |t: i32, start: i32, flying: i32, cooling: i32| -> Option<(Status, f32, i32)> {
             let t = t - start;
             if t < 0 {
                 None
             } else if t < flying {
-                Some((Status::Active, (t + 1) as f32 / (flying + 1) as f32))
+                Some((Status::Active, (t + 1) as f32 / (flying + 1) as f32, 0))
             } else if t < flying + cooling {
-                Some((Status::Cooldown, 1.0 - (t - flying) as f32 / cooling as f32))
+                Some((Status::Cooldown, 1.0 - (t - flying) as f32 / cooling as f32, flying + cooling - t))
             } else {
                 None
             }
         };
+        let slot = |index: usize, state: Option<(Status, f32, i32)>, badge: Option<Badge>| match state {
+            None => sv(index, Status::Ready, 0.0, badge),
+            Some((Status::Cooldown, fill, left)) => SlotView {
+                ready: Some(engine::ReadyAt { at: Instant::now() + Duration::from_millis(left as u64 * 2000 + 500), timed: true }),
+                ..sv(index, Status::Cooldown, fill, badge)
+            },
+            Some((status, fill, _)) => sv(index, status, fill, badge),
+        };
         for t in 0..56 {
             let (l, q, w) = (flight(t, 0, 8, 24), flight(t, 10, 6, 28), flight(t, 15, 6, 30));
-            let badge = laser_uses(if t >= 8 { 2 } else { 3 });
-            loadout[3] = Some(l.map_or(sv(laser, Status::Ready, 0.0, badge.clone()), |(s, f)| sv(laser, s, f, badge.clone())));
-            loadout[4] = Some(q.map_or(sv(quasar, Status::Ready, 0.0, None), |(s, f)| sv(quasar, s, f, None)));
-            loadout[5] = Some(w.map_or(sv(warp, Status::Ready, 0.0, None), |(s, f)| sv(warp, s, f, None)));
+            loadout[3] = Some(slot(laser, l, laser_uses(if t >= 8 { 2 } else { 3 })));
+            loadout[4] = Some(slot(quasar, q, None));
+            loadout[5] = Some(slot(warp, w, None));
             p.loadout = loadout.clone();
-            shoot(
-                &mut p,
-                match t {
-                    0 => Some(5),
-                    10 => Some(9),
-                    _ => None,
-                },
-            );
+            // (the key pressed, the flash it plays), then the keys whose cooldown ends at this frame
+            let pressed = match t {
+                0 => Some((5, "s4", Flash::Launch)),
+                10 => Some((9, "setup", Flash::Launch)),
+                20 => Some((5, "s4", Flash::Denied)),
+                _ => None,
+            };
+            let now = shot.get();
+            flashing.extend(pressed.map(|(_, key, flash)| (key, flash, now)));
+            flashing
+                .extend([(32, "s4"), (44, "s5"), (51, "s6")].iter().filter(|(at, _)| *at == t).map(|&(_, key)| (key, Flash::Ready, now)));
+            shoot(&mut p, pressed.map(|(k, _, _)| k), &flashing);
         }
         for _ in 0..8 {
-            shoot(&mut p, None);
+            shoot(&mut p, None, &flashing);
         }
 
         let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/demo");
@@ -1862,6 +2362,9 @@ mod tests {
             frame: 4,
             state: GameState::Mission,
             standby: false,
+            seconds: true,
+            flashes: HashMap::new(),
+            cooling: Vec::new(),
         };
         p.register(SCAN, "scan", &json!({}));
         p.register(CLEAR, "clear", &json!({}));
@@ -1888,7 +2391,7 @@ mod tests {
                     _ => (Status::Ready, 0.0),
                 };
                 let badge = if status == Status::Unavailable { None } else { r.badge };
-                loadout[r.slot] = Some(SlotView { index: r.index, status, fill, badge, ready: None, code: None });
+                loadout[r.slot] = Some(SlotView { index: r.index, status, fill, badge, ready: None, code: None, prefilled: false });
             }
             p.loadout = loadout;
             scenes.insert(fixture.into(), json!(shoot(&mut p)));

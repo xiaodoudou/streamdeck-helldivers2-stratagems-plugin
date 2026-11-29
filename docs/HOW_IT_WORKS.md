@@ -2,7 +2,7 @@
 
 # How it works
 
-The plugin is one Windows program, `hd2-plugin.exe`, written in Rust. Stream Deck starts it and talks to it over a local WebSocket. It reads the game the way a person would, by looking at the screen, and calls stratagems in the way a person would, by pressing keys. It never opens the game's process or reads its memory or files.
+The plugin is one Windows program, `hd2-plugin.exe`, written in Rust. Stream Deck starts it and talks to it over a local WebSocket. It reads the game the way a person would, by looking at the screen, and calls stratagems in the way a person would, by pressing keys. It never opens the game's process, reads its memory or touches its files. It only reads the settings the game saves, for the HUD's scale and curve, the resolution and the key bindings, in `%APPDATA%\Arrowhead\Helldivers2` and in the game's folder of Steam's `userdata`.
 
 ```mermaid
 flowchart LR
@@ -22,13 +22,13 @@ flowchart LR
 
 Every two seconds, the plugin looks for a process named `helldivers2.exe` in a snapshot of the running processes. While there is none, it stops there: nothing is captured, and the Scan key offers to start the game through Steam.
 
-When the game runs, the plugin finds its window by process ID and keeps the window's handle. A snapshot of every process costs milliseconds on a busy machine, so the game's process ID is reused for two seconds, and the desktop's windows are searched at most once a second while the game's window isn't known. Windows sometimes hides who owns the game's window, probably because of the game's anti-cheat (it reports process 0), and sometimes stops listing it at all. A known window that reports owner 0 is still the game's; without one, the plugin falls back, in order, to the window in front if it belongs to the game, the position where the window was last seen, and the whole main screen. Capturing needs a position on screen, not a handle to the window. The last fallback can only guess the game's size, so the *Game resolution* setting can set it by hand; the size found is shown on the Scan key's settings panel.
+When the game runs, the plugin finds its window by process ID and keeps the window's handle. A snapshot of every process costs milliseconds on a busy machine, so the game's process ID is reused for two seconds, and the desktop's windows are searched at most once a second while the game's window isn't known. Windows sometimes hides who owns the game's window, probably because of the game's anti-cheat (it reports process 0), and sometimes stops listing it at all. A known window that reports owner 0 is still the game's; without one, the plugin falls back, in order, to the window in front if it belongs to the game, the position where the window was last seen, and the whole main screen. Capturing needs a position on screen, not a handle to the window. The last two fallbacks can only guess the game's size, so the plugin then takes the resolution the game saved in `user_settings.config`, or the *Game resolution* set by hand; the size found is shown on the Scan key's settings panel.
 
 ## Reading the menu
 
-The plugin captures only a narrow strip of the screen: the column of stratagem icons and the start of their status lines, from 3% to 72% of the window's height. The capture is a GDI copy of that region (`BitBlt`). By default it scans every 150 ms, and every 50 ms for four seconds after a call-in.
+The plugin captures only a narrow strip of the screen: the column of stratagem icons and the start of their status lines, from 3% of the window's height down to its bottom. The capture is a GDI copy of that region (`BitBlt`). By default it scans every 150 ms, and every 50 ms for four seconds after a call-in.
 
-The rows of the menu sit at fixed places. At 2560x1440 the first icon's top is at 108 px, the rows are 70 px apart, and an icon is 57 px wide; at other resolutions everything is scaled by the window's height (and by the *Icon scale* setting for a non-default HUD). For each row, the matcher:
+The rows of the menu sit at fixed places. At 2560x1440 the first icon's top is at 108 px, the rows are 70 px apart, and an icon is 57 px wide; at other resolutions everything is scaled by the window's height, and by the HUD's scale (see [HUD scale and curve](#hud-scale-and-curve)). The default HUD fits 13 rows; past the 13th, the plugin reads on until two empty places in a row, so the longer menus of a smaller HUD are read whole. For each row, the matcher:
 
 1. ranks every known icon on a 24x24 copy, which is cheap, and keeps the best five;
 2. scores those five at full size, on the glyph only, because stratagems of the same family share the coloured frame;
@@ -39,6 +39,14 @@ The rows of the menu sit at fixed places. At 2560x1440 the first icon's top is a
 7. reads the count badge, which always sits at the same place against the icon's bottom-right corner and grows leftwards with more digits. It is found from its cream margins and the dark digits inside, not from its colour alone, which a bright sky can share. Its digits are kept as a mask and read as a number, by comparing each with digits drawn in the game's font style (`src/glyphs.rs`): the key draws a number read clearly with those digits, sharp at its size, and the mask otherwise.
 
 A few stratagems share one icon, such as SSSD Delivery and Upload Data. For those, the matcher reads the arrow code on the row and picks the stratagem whose code it is.
+
+### HUD scale and curve
+
+The game's HUD Scale and HUD Curve settings change where the rows are and how they look. Every two seconds the plugin reads `hud_scale` and `hud_curve` from the newest `saves\*_user_settings.config` in `%APPDATA%\Arrowhead\Helldivers2`. The icons are scaled by HUD Scale divided by 0.9, the game's scale at which the sizes above were measured.
+
+A curved HUD bends the rows towards the middle of the screen. Before reading, the plugin maps the captured strip back to a flat one (`src/curve.rs`): a homography plus a small quadratic correction, fitted on captures of every curve from 0 to 1 at HUD Scale 0.75, 1 and 1.25 and interpolated in between. The fit lands within about a pixel of the flat HUD; `tools/curve/` holds the scripts that made it.
+
+When the settings file can't be found and the HUD is flat, the plugin finds the scale on screen: it tries every size of Reinforce's icon at the menu's first place, ranked on small copies, and takes the best once two reads agree. With *Read settings from the game* unchecked, the *HUD scale* and *HUD curve* settings are used instead; they also serve when the file can't be found, the scale until one is found on screen.
 
 ## Reading the loadout screen
 
@@ -61,13 +69,15 @@ With the menu closed, the HUD shows much less: Reinforce, the rows of call-ins i
 - when it read the game's timer, it counts down to that: each reading of `T-01:23` puts the end between 83 and 84 s away, and successive readings narrow it. A timer read while at least half the cooldown is left, or a cooldown watched from its start, also gives the cooldown's real length, learned for the rest of the session;
 - otherwise it counts a cooldown down itself between two readings, at the speed it measured, from the length it learned, or from the wiki's figure;
 - a cooldown is only over when the game shows the stratagem ready, or 20 s after it should have ended without being seen;
-- a key press on a cooling stratagem is only sent in the last moment, when the end is that close: 0.3 s from a timer, 1.5 s from an estimate.
+- a cooling key counts down to 1, then shows ready, and a press on it is sent, in the last second of a timer; from an estimate, only in the last 1.5 s.
 
 The HUD tells the plugin whether a mission is on: Reinforce's row is always on screen in a mission, so any row read means one is. No row for three seconds means the ship or a menu (the yellow radar), and ten seconds of that empties the slots for the next mission. When a mission starts and the loadout isn't known, the plugin opens the stratagem menu once to read it.
 
 ## The Stream Deck side
 
-`src/bin/hd2-plugin.rs` connects to Stream Deck with the [streamdeck-rs](https://crates.io/crates/streamdeck-rs) crate. Scanning runs on its own thread and sends the loadout to the main loop whenever what a key would show changes; the main loop draws the keys. Stratagem keys show the same icon the matcher paints, made at startup at the key's 144x144, with the progress fill and the badge drawn over it. The radar, the signal icon and the start button are small SVG pictures made on the fly.
+`src/bin/hd2-plugin.rs` connects to Stream Deck with the [streamdeck-rs](https://crates.io/crates/streamdeck-rs) crate. Scanning runs on its own thread and sends the loadout to the main loop whenever what a key would show changes; the main loop draws the keys. Stratagem keys show the same icon the matcher paints, made at startup at the key's 144x144, with the progress fill and the badge drawn over it, and the seconds left in outlined digits while cooling. A press plays a short animation on the key: a yellow ring when the code was typed, a red pulse inside a hazard-striped border when it was refused. A key whose cooldown ends flashes pale as a ring closes in. The radar, the signal icon and the start button are small SVG pictures made on the fly.
+
+Stream Deck falls behind when sent more pictures than it can take, and the keys then lag the game by seconds. So a key is only sent a picture or a title that differs from the last one it got, and of the readings queued while the main loop was busy, only the newest is drawn.
 
 The stratagem list, the icons and the status pictures are built into `hd2-plugin.exe` when it is compiled (`scanner/build.rs`), so the plugin reads no file beside itself: a plugin distributed with DRM protection, as the Elgato Marketplace does, cannot read its own files.
 

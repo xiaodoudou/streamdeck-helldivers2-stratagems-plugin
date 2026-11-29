@@ -78,7 +78,7 @@ Run `cargo fmt`, `cargo clippy --all-targets` and `cargo test` before you push. 
 - One concern per commit, small enough to review. A refactor and a behaviour change are two commits.
 - A bug fix comes with a test that fails without the fix. A reading bug usually needs a new fixture: crop the screenshot to the captured column, as the existing ones are.
 - Thresholds of the matcher were tuned on real frames. Change one only with frames that show why, and run `hd-scanner bench` on the samples before and after.
-- The plugin never opens the game's process or reads its memory or files, and only types into the game when it is the window in front. Keep it that way.
+- The plugin never opens the game's process, reads its memory or touches its files: it only reads the settings the game saves, in `%APPDATA%\Arrowhead\Helldivers2` and in its folder of Steam's `userdata`, and writes nothing there. It only types into the game when it is the window in front. Keep it that way.
 - Update the documentation in the same change: a new setting goes into [docs/USAGE.md](docs/USAGE.md#all-settings), a change of how the game is read into [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md). [docs/README.md](docs/README.md) says which page owns which topic. Write each paragraph on one line: some Markdown viewers show every line break.
 - Draw diagrams with [Mermaid](https://mermaid.js.org/) in a ` ```mermaid ` block, not as images, so they stay editable in a diff.
 

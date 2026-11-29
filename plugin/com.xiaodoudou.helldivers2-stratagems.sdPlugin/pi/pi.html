@@ -12,6 +12,7 @@
   input.key { cursor:pointer; text-align:center; font-weight:600; }
   input.key.listening { border-color:#ffe710; }
   input.bad, select.bad { border-color:#ff6b5e; }
+  input:disabled, select:disabled { background:#2d2d2d; color:#777; border-color:#444; border-style:dashed; cursor:not-allowed; }
   .hint { color:#999; font-size:11px; margin:4px 0; }
   #msg { min-height:16px; margin:8px 0 0; color:#999; font-size:12px; }
   #msg.err, .hint.err { color:#ff6b5e; }
@@ -35,18 +36,17 @@
 </div>
 
 <div id="globalBlock" style="display:none">
-<h3>Scanning</h3>
-<div class="row"><label for="auto_scan">Auto scan</label><input id="auto_scan" type="checkbox"></div>
-<div class="row"><label for="auto_menu_scan">Open the menu at mission start</label><input id="auto_menu_scan" type="checkbox"></div>
-<div class="row"><label for="scan_period">Scan period (s)</label><input id="scan_period" type="number" min="0.1" max="60" step="0.05"></div>
-<div class="row"><label for="confirm_scans">Confirm after</label><input id="confirm_scans" type="number" min="1" max="10" step="1"></div>
-<div class="row"><label for="icon_scale">Icon scale</label><input id="icon_scale" type="number" min="0.5" max="2" step="0.05"></div>
+<h3>Game settings</h3>
+<div class="row"><label for="read_game_settings">Read settings from the game</label><input id="read_game_settings" type="checkbox"></div>
+<div class="hint" id="gameinfo"></div>
+<div class="row"><label for="hud_scale">HUD scale</label><input id="hud_scale" type="number" min="0.45" max="1.8" step="0.05"></div>
+<div class="hint err" id="hud_scale_msg"></div>
+<div class="row"><label for="hud_curve">HUD curve</label><select id="hud_curve"></select></div>
+<div class="hint err" id="hud_curve_msg"></div>
 <div class="row"><label for="resolution">Game resolution</label><input id="resolution" list="resolutions" placeholder="auto"></div>
 <datalist id="resolutions"><option value="auto"><option value="1280x720"><option value="1600x900"><option value="1920x1080"><option value="2560x1440"><option value="3440x1440"><option value="3840x2160"></datalist>
+<div class="hint err" id="resolution_msg"></div>
 <div class="hint" id="detected"></div>
-<div class="hint">Auto scan off: only the Scan Now key reads the game. Confirm after: scans in a row a stratagem must be seen before it is added. Icon scale: only for a non-default HUD scale. Game resolution: auto measures the game window; type a size (2560x1440) only if the size found is wrong.</div>
-
-<h3>Inputs (click, then press a key or mouse button)</h3>
 <div class="row"><label>Stratagem menu</label><input class="key" id="menu_key" readonly></div>
 <div class="row"><label for="menu_mode">Menu mode</label><select id="menu_mode"><option value="hold">Hold while entering</option><option value="toggle">Tap to toggle</option></select></div>
 <div class="row"><label>Up</label><input class="key" id="up" readonly></div>
@@ -54,8 +54,24 @@
 <div class="row"><label>Left</label><input class="key" id="left" readonly></div>
 <div class="row"><label>Right</label><input class="key" id="right" readonly></div>
 <div class="row"><label>Throw</label><input class="key" id="throw_key" readonly placeholder="none"></div>
+<div class="hint err" id="inputs_msg"></div>
+<div class="hint" id="inputs_hint"></div>
+
+<h3>Scanning</h3>
+<div class="row"><label for="auto_scan">Auto scan</label><input id="auto_scan" type="checkbox"></div>
+<div class="hint">Off: only the Scan Now key reads the game.</div>
+<div class="row"><label for="auto_menu_scan">Open the menu at mission start</label><input id="auto_menu_scan" type="checkbox"></div>
+<div class="row"><label for="scan_period">Scan period (s)</label><input id="scan_period" type="number" min="0.1" max="60" step="0.05"></div>
+<div class="row"><label for="confirm_scans">Confirm after</label><input id="confirm_scans" type="number" min="1" max="10" step="1"></div>
+<div class="hint">Scans in a row a stratagem must be seen before its key shows it.</div>
+
+<h3>Stratagem keys</h3>
+<div class="row"><label for="cooldown_seconds">Show seconds left</label><input id="cooldown_seconds" type="checkbox"></div>
+<div class="hint">A key cooling down shows the seconds left in large digits.</div>
+<div class="row"><label for="no_cooldown_lock">No cooldown lock</label><input id="no_cooldown_lock" type="checkbox"></div>
+<div class="hint">On: a key types its code even while it shows a cooldown or unavailable, and the game decides.</div>
 <div class="row"><label for="auto_throw">Throw after calling in</label><input id="auto_throw" type="checkbox"></div>
-<div class="hint">Match your key bindings in the game. Throw is the key or button you throw a stratagem with: Stratagem Setup keys always throw, and the slot keys too when Throw after calling in is ticked. Backspace clears the throw key while capturing.</div>
+<div class="hint">On: a key throws its stratagem after typing the code, with the Throw input. Stratagem Setup keys always throw.</div>
 
 <h3>Timing (ms)</h3>
 <div class="row"><label for="menu_open_delay_ms">Menu open delay</label><input id="menu_open_delay_ms" type="number" min="0" max="2000" step="10"></div>
@@ -71,13 +87,13 @@
 const $ = id => document.getElementById(id);
 const HELP = 'https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/blob/main/docs/USAGE.md';
 const KEYS = ['menu_key', 'up', 'down', 'left', 'right', 'throw_key'];
-const NUMS = ['scan_period', 'confirm_scans', 'icon_scale', 'menu_open_delay_ms', 'scan_open_wait_ms', 'key_hold_ms', 'key_delay_ms'];
-const BOOLS = ['auto_scan', 'auto_menu_scan', 'auto_throw'];
+const NUMS = ['scan_period', 'confirm_scans', 'menu_open_delay_ms', 'scan_open_wait_ms', 'key_hold_ms', 'key_delay_ms'];
+const BOOLS = ['auto_scan', 'auto_menu_scan', 'auto_throw', 'cooldown_seconds', 'read_game_settings', 'no_cooldown_lock'];
 const LABELS = { scan_period: 'Scan period', confirm_scans: 'Confirm after', icon_scale: 'Icon scale', menu_open_delay_ms: 'Menu open delay',
   scan_open_wait_ms: 'Scan menu wait', key_hold_ms: 'Key hold', key_delay_ms: 'Delay between keys' };
 // mirrors engine::Config::default in the plugin
-const DEFAULTS = { auto_scan: true, auto_menu_scan: true, scan_period: 0.15, confirm_scans: 2, icon_scale: 1, resolution: 'auto', menu_key: 'lctrl', menu_mode: 'hold',
-  up: 'w', down: 's', left: 'a', right: 'd', throw_key: '', auto_throw: false, menu_open_delay_ms: 120, scan_open_wait_ms: 350, key_hold_ms: 35, key_delay_ms: 40 };
+const DEFAULTS = { auto_scan: true, auto_menu_scan: true, scan_period: 0.15, confirm_scans: 2, icon_scale: 1, hud_curve: 'auto', resolution: 'auto', menu_key: 'lctrl', menu_mode: 'hold',
+  up: 'w', down: 's', left: 'a', right: 'd', throw_key: '', auto_throw: false, menu_open_delay_ms: 120, scan_open_wait_ms: 350, key_hold_ms: 35, key_delay_ms: 40, cooldown_seconds: true, read_game_settings: true, no_cooldown_lock: false };
 let global = {};
 const MOUSE = { 0: 'mouse1', 1: 'mouse3', 2: 'mouse2', 3: 'mouse4', 4: 'mouse5' };
 const SPECIAL = { ControlLeft: 'lctrl', ControlRight: 'rctrl', ShiftLeft: 'lshift', ShiftRight: 'rshift', AltLeft: 'lalt', AltRight: 'ralt',
@@ -85,6 +101,8 @@ const SPECIAL = { ControlLeft: 'lctrl', ControlRight: 'rctrl', ShiftLeft: 'lshif
   Insert: 'insert', Delete: 'delete', Space: 'space', Tab: 'tab', Enter: 'enter', CapsLock: 'capslock', Escape: 'escape' };
 
 let ws, ctx, settings = {}, listening = null, taken = null, msgTimer = null;
+// the game's HUD curve slider goes from 0 to 1 by 0.1
+for (let i = 0; i <= 10; i++) $('hud_curve').add(new Option((i / 10).toFixed(1), String(i / 10)));
 const sel = $('slot');
 for (let i = 1; i <= 12; i++) sel.add(new Option(String(i), String(i)));
 // a Stratagem Setup key: two of the four loadout stratagems or more, each once; mirrors SETUP_* in the plugin
@@ -170,6 +188,58 @@ function showConfig() {
   $('resolution').value = c.resolution;
   $('resolution').classList.remove('bad');
   $('menu_mode').value = c.menu_mode;
+  showHud();
+}
+
+// What the plugin read of the game's settings, as it last said: { file (the HUD settings were found), scale, curve,
+// size ("2560x1440", or null when the game's settings hold none), keys (each input as the game binds it, null for
+// one the plugin can't press; null when the game's key bindings were not found) }.
+let hud = null;
+const GAME_SCALE_AT_ONE = 0.9; // the game's HUD Scale that the plugin's icon_scale 1 stands for
+const MISSING = "Not found in the game's settings: set it here.";
+const INPUTS = { menu_key: 'Stratagem menu', menu_mode: 'Menu mode', up: 'Up', down: 'Down', left: 'Left', right: 'Right', throw_key: 'Throw' };
+
+// Which of the three values come from the game: the box of one that does is greyed out and shows it.
+function fromGame() {
+  const on = $('read_game_settings').checked && !!hud;
+  return { scale: on && hud.file, curve: on && hud.file, size: on && !!hud.size };
+}
+
+function showHud() {
+  const c = current(), auto = $('read_game_settings').checked, got = fromGame(), asked = auto && !!hud;
+  const tenth = v => String(Math.round(Math.min(1, Math.max(0, Number(v) || 0)) * 10) / 10);
+  // before the plugin has answered, nothing is open yet
+  $('hud_scale').disabled = auto && (!hud || got.scale);
+  $('hud_curve').disabled = auto && (!hud || got.curve);
+  $('resolution').disabled = auto && (!hud || got.size);
+  // a box being typed in is left alone
+  const idle = id => document.activeElement !== $(id);
+  if (idle('hud_scale')) {
+    $('hud_scale').value = (got.scale ? hud.scale : c.icon_scale * GAME_SCALE_AT_ONE).toFixed(2);
+    $('hud_scale').classList.remove('bad');
+  }
+  if (idle('hud_curve')) $('hud_curve').value = tenth(got.curve ? hud.curve : c.hud_curve);
+  if (idle('resolution')) {
+    $('resolution').value = got.size ? hud.size : c.resolution;
+    $('resolution').classList.remove('bad');
+  }
+  $('hud_scale_msg').textContent = asked && !got.scale ? MISSING : '';
+  $('hud_curve_msg').textContent = asked && !got.curve ? MISSING : '';
+  $('resolution_msg').textContent = asked && !got.size ? MISSING : '';
+  const lost = [];
+  for (const id of Object.keys(INPUTS)) {
+    const v = asked && hud.keys ? hud.keys[id] : null;
+    $(id).disabled = auto && (!hud || v != null);
+    // a box waiting for a key press is left alone
+    if ($(id) !== listening) $(id).value = v != null ? v : c[id];
+    if (asked && v == null) lost.push(INPUTS[id]);
+  }
+  $('inputs_msg').textContent = lost.length ? "Not found in the game's settings: " + lost.join(', ') + '. Set here.' : '';
+  $('gameinfo').textContent = auto
+    ? "The greyed boxes follow the game's own settings. Uncheck to set them yourself."
+    : "Type the HUD Scale and HUD Curve of the game's options. Game resolution: auto measures the game's window.";
+  const open = Object.keys(INPUTS).some(id => id !== 'menu_mode' && !$(id).disabled);
+  $('inputs_hint').textContent = open ? 'To set a key: click its box, then press the key or mouse button. Backspace clears Throw.' : '';
 }
 
 function say(text, error) {
@@ -191,10 +261,19 @@ function resolutionValue() {
 // last saved value stays in effect until it is corrected.
 function saveGlobal() {
   const c = current();
-  const body = { menu_mode: $('menu_mode').value };
+  // unchecking the box keeps the game's values, still shown in the boxes, as the ones set by hand
+  const got = fromGame();
+  const body = { menu_mode: $('menu_mode').value, hud_curve: got.curve ? c.hud_curve : $('hud_curve').value, icon_scale: c.icon_scale };
   for (const id of BOOLS) body[id] = $(id).checked;
   for (const id of KEYS) body[id] = $(id).value;
   const errors = [];
+  if (!got.scale) {
+    const el = $('hud_scale'), v = Number(el.value), lo = Number(el.min), hi = Number(el.max);
+    const ok = el.value.trim() !== '' && Number.isFinite(v) && v >= lo && v <= hi;
+    el.classList.toggle('bad', !ok);
+    if (ok) body.icon_scale = v / GAME_SCALE_AT_ONE;
+    else errors.push(`HUD scale must be between ${lo} and ${hi}.`);
+  }
   for (const id of NUMS) {
     const el = $(id), v = Number(el.value), lo = Number(el.min), hi = Number(el.max);
     const ok = el.value.trim() !== '' && Number.isFinite(v) && v >= lo && v <= hi;
@@ -202,7 +281,7 @@ function saveGlobal() {
     body[id] = ok ? v : c[id];
     if (!ok) errors.push(`${LABELS[id]} must be between ${lo} and ${hi}.`);
   }
-  const res = resolutionValue();
+  const res = got.size ? c.resolution : resolutionValue();
   $('resolution').classList.toggle('bad', res === null);
   body.resolution = res === null ? c.resolution : res;
   if (res === null) errors.push('Game resolution: type a size such as 2560x1440, or auto.');
@@ -212,8 +291,9 @@ function saveGlobal() {
   global = body;
   ws.send(JSON.stringify({ event: 'setGlobalSettings', context: ctx, payload: body }));
   say(errors.length ? errors.join(' ') : 'Saved', errors.length > 0);
+  if (!errors.length) showHud();
 }
-for (const id of [...NUMS, ...BOOLS, 'menu_mode', 'resolution']) $(id).addEventListener('change', saveGlobal);
+for (const id of [...NUMS, ...BOOLS, 'menu_mode', 'hud_scale', 'hud_curve', 'resolution']) $(id).addEventListener('change', saveGlobal);
 
 function saveSlot() {
   settings.slot = Number(sel.value);
@@ -237,6 +317,10 @@ function connectElgatoStreamDeckSocket(port, uuid, registerEvent, info, actionIn
     showSetup();
   } else {
     $('globalBlock').style.display = 'block';
+    // the plugin answers with the game's size and HUD settings, which may change while the panel is open
+    setInterval(() => {
+      if (ws.readyState === 1) ws.send(JSON.stringify({ event: 'sendToPlugin', action: a.action, context: uuid, payload: {} }));
+    }, 2000);
   }
   ws = new WebSocket('ws://127.0.0.1:' + port);
   ws.onopen = () => {
@@ -254,7 +338,9 @@ function connectElgatoStreamDeckSocket(port, uuid, registerEvent, info, actionIn
       global = m.payload.settings || {};
       showConfig();
     } else if (m.event === 'sendToPropertyInspector' && m.payload && 'detected' in m.payload) {
-      $('detected').textContent = m.payload.detected ? 'Game size found: ' + m.payload.detected : 'The game is not running, so its size is not known yet.';
+      $('detected').textContent = m.payload.detected ? 'Size found: ' + m.payload.detected : 'The size is measured once the game runs.';
+      hud = m.payload.hud || null;
+      showHud();
     }
   };
   showConfig();

@@ -9,11 +9,13 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::capture::{GameWindow, Grabber, Source, game_in_focus, locate};
+use crate::curve::{Flattener, GAME_SCALE_AT_ONE, Warp};
 use crate::data::Data;
+use crate::game_settings::{GameHud, GameKeys, Watcher};
 use crate::img::Img;
 use crate::input;
 pub use crate::matcher::Badge;
-use crate::matcher::{Matcher, Row, card_box, column_box};
+use crate::matcher::{Matcher, Row, card_box, hud_scale_box, menu_box};
 pub use crate::status::Status;
 
 const UNSURE_FACTOR: u32 = 3; // a lookalike-close reading must top its slot this many times longer
@@ -22,6 +24,7 @@ const MENU_TAP_MS: u64 = 60; // shorter taps of the menu key have been missed by
 // menu_settled), a menu that has not opened is looked at once more MENU_LATE later, and closing it is checked every
 // MENU_POLL for MENU_CLOSE_CHECK before the menu key is pressed again.
 const MENU_POLL: Duration = Duration::from_millis(25);
+const MENU_STILL_OPEN: Duration = Duration::from_millis(150); // a menu closing after a code is gone by then
 const MENU_LATE: Duration = Duration::from_millis(250);
 const MENU_CLOSE_CHECK: Duration = Duration::from_millis(400);
 const MENU_OPEN_ROWS: usize = 4; // the open menu lists Reinforce, SoS Beacon and Resupply plus the loadout
@@ -33,8 +36,10 @@ pub struct Config {
     pub auto_menu_scan: bool, // open the stratagem menu once when a mission starts, to read the loadout
     pub scan_period: f64,
     pub confirm_scans: u32,
-    pub icon_scale: f64,
-    pub resolution: String, // "auto" (the game window's size) or "WIDTHxHEIGHT", for when the window can't be measured
+    pub read_game_settings: bool, // the HUD's scale and curve and the resolution come from the game's settings files
+    pub icon_scale: f64,          // the HUD scale set by hand: the game's HUD Scale / GAME_SCALE_AT_ONE
+    pub resolution: String,       // "auto" (the game window's size) or "WIDTHxHEIGHT", for when the window can't be measured
+    pub hud_curve: String,        // the game's HUD curve set by hand, 0 to 1 ("auto", of an earlier build: none)
     pub process_name: String,
     pub menu_key: String,
     pub menu_mode: String,
@@ -48,6 +53,8 @@ pub struct Config {
     pub scan_open_wait_ms: u64,
     pub key_hold_ms: u64,
     pub key_delay_ms: u64,
+    pub cooldown_seconds: bool, // a cooling key shows the seconds left in its title
+    pub no_cooldown_lock: bool, // a slot key types its code whatever its status: the game decides
 }
 
 impl Default for Config {
@@ -57,8 +64,10 @@ impl Default for Config {
             auto_menu_scan: true,
             scan_period: 0.15,
             confirm_scans: 2,
+            read_game_settings: true,
             icon_scale: 1.0,
             resolution: "auto".into(),
+            hud_curve: "auto".into(),
             process_name: "helldivers2.exe".into(),
             menu_key: "lctrl".into(),
             menu_mode: "hold".into(),
@@ -72,6 +81,8 @@ impl Default for Config {
             scan_open_wait_ms: 350,
             key_hold_ms: 35,
             key_delay_ms: 40,
+            cooldown_seconds: true,
+            no_cooldown_lock: false,
         }
     }
 }
@@ -105,8 +116,37 @@ impl Config {
         if c.game_size().is_none() {
             c.resolution = "auto".into();
         }
+        c.hud_curve = c.hud_curve.trim().to_lowercase();
+        if c.curve_set().is_none() {
+            c.hud_curve = "auto".into();
+        }
         c.process_name = c.process_name.to_lowercase();
         c
+    }
+
+    /// These settings with the key bindings the game has, when its settings are followed: each one found replaces
+    /// the one set by hand.
+    pub fn with_game_keys(mut self, keys: Option<&GameKeys>) -> Config {
+        let Some(k) = keys.filter(|_| self.read_game_settings) else { return self };
+        for (ours, game) in [
+            (&mut self.menu_key, &k.menu_key),
+            (&mut self.menu_mode, &k.menu_mode),
+            (&mut self.up, &k.up),
+            (&mut self.down, &k.down),
+            (&mut self.left, &k.left),
+            (&mut self.right, &k.right),
+            (&mut self.throw_key, &k.throw_key),
+        ] {
+            if let Some(v) = game {
+                *ours = v.clone();
+            }
+        }
+        self
+    }
+
+    /// The HUD curve set by hand, if any: 0 to 1.
+    pub fn curve_set(&self) -> Option<f64> {
+        self.hud_curve.parse::<f64>().ok().filter(|c| (0.0..=1.0).contains(c))
     }
 
     /// The game's size set by hand, if any: "2560x1440", within 640x360 and 7680x4320.
@@ -140,6 +180,7 @@ struct Slot {
 }
 
 const TAKEOVER_SCANS: u32 = 4; // sure readings of another stratagem in a row before it takes a slot
+const OVERLAID_FILL: f32 = 0.15; // fill share above which a row's icon is under the game's overlay (clean icons read <= 0.09)
 const CODE_CONFIRM: u32 = 3; // readings of the same code in a row before the key types it
 const MIN_CODE: usize = 3; // arrows of the shortest code (Orbital Precision Strike): fewer is a read cut short
 
@@ -188,6 +229,8 @@ pub struct SlotView {
     pub ready: Option<ReadyAt>,
     /// The code the key types, as the open menu showed it (see Slot::note_code); None: the catalog's.
     pub code: Option<String>,
+    /// Only read from the loadout screen: the status is a guess, so a press is left for the game to refuse.
+    pub prefilled: bool,
 }
 
 /// When a cooling slot is expected to be ready: as a timer read on screen says (`timed`, exact to the
@@ -301,7 +344,15 @@ impl Slot {
 
     fn view_state(&self) -> SlotView {
         let q = |f: f32| (f.clamp(0.0, 1.0) * 72.0).round() / 72.0;
-        let v = |status, fill| SlotView { index: self.index, status, fill, badge: None, ready: None, code: self.code.clone() };
+        let v = |status, fill| SlotView {
+            index: self.index,
+            status,
+            fill,
+            badge: None,
+            ready: None,
+            code: self.code.clone(),
+            prefilled: self.prefilled,
+        };
         match self.status {
             Status::Cooldown => {
                 // the end of a cooldown is a sliver too thin to measure, so without a timer the estimate
@@ -309,9 +360,13 @@ impl Slot {
                 // estimated end if that moment went unseen. A timer read on screen gives the end itself.
                 let rate = self.rate.unwrap_or(1.0 / self.cooldown_s.max(1.0));
                 let since = self.fill_at.elapsed().as_secs_f32();
-                let (end, timed, grace) = match self.ends {
-                    Some((_, hi)) => (hi, true, 0.0),
-                    None => (self.fill_at + Duration::from_secs_f32((self.fill / rate.max(1e-4)).max(0.0)), false, UNSEEN_GRACE),
+                // with no drain measured (an icon that stays covered), the cooldown's start beats the fill
+                let (end, timed, grace) = match (self.ends, self.cooldown_from) {
+                    (Some((_, hi)), _) => (hi, true, 0.0),
+                    (None, Some(from)) if self.rate.is_none() => {
+                        (from + Duration::from_secs_f32(self.cooldown_s.max(1.0)), false, UNSEEN_GRACE)
+                    }
+                    _ => (self.fill_at + Duration::from_secs_f32((self.fill / rate.max(1e-4)).max(0.0)), false, UNSEEN_GRACE),
                 };
                 if Instant::now() > end + Duration::from_secs_f32(grace) {
                     v(Status::Ready, 0.0)
@@ -327,12 +382,18 @@ impl Slot {
         }
     }
 
-    /// A status sticks once read on `need` scans in a row; Unknown (row without a status line) never overrides.
+    /// A status sticks once read on `need` scans with no other reading between; Unknown (no readable line) never counts.
     fn note(&mut self, st: Status, need: u32) -> bool {
         if st != Status::Unknown {
             self.assumed = None;
         }
-        if st == Status::Unknown || st == self.status {
+        // nothing can be called in while cooling down, so a cooldown only ends ready: an icon covered in both reads
+        // either way
+        // a line that can't be read (fire behind the HUD) says nothing: it doesn't break a change being confirmed
+        if st == Status::Unknown {
+            return false;
+        }
+        if st == self.status || (self.status == Status::Cooldown && st == Status::Active) {
             self.next = None;
             return false;
         }
@@ -370,6 +431,12 @@ pub struct Engine {
     card: Option<Vec<(usize, bool)>>,     // the loadout card as last read, to be read the same once more
     card_seen: Option<Instant>,           // last time the loadout card was on screen
     chosen: Vec<usize>,                   // the stratagems the player chose, from the last card confirmed (see chosen)
+    pub hud_scale: Option<f64>,           // the HUD scale found on screen (see note_hud_scale)
+    scale_seen: Option<f64>,              // the last single reading of it, waiting to be read again
+    scale_tried: Option<Instant>,
+    settings: Watcher, // the game's own HUD settings
+    settings_read: Option<Instant>,
+    flattener: Option<Flattener>, // the last curved column's sampling, kept while the warp and box stay
 }
 
 /// What the game is doing, as far as the screen tells.
@@ -386,6 +453,9 @@ const HUD_GRACE: Duration = Duration::from_secs(3); // loading flickers and menu
 const LOBBY_RESET: Duration = Duration::from_secs(10);
 // After the loadout screen, a mission is expected this long: the next stratagem HUD is that mission starting.
 const MISSION_EXPECTED: Duration = Duration::from_secs(300);
+const SCALE_PERIOD: Duration = Duration::from_secs(1); // how often to look for the HUD at other scales while none is read
+const SCALE_AGREE: f64 = 0.015; // two readings this close are the same HUD scale
+const SETTINGS_PERIOD: Duration = Duration::from_secs(2); // how often to look whether the game's settings file changed
 
 static FIRING: Mutex<()> = Mutex::new(());
 
@@ -409,6 +479,12 @@ impl Engine {
             card: None,
             card_seen: None,
             chosen: Vec::new(),
+            hud_scale: None,
+            scale_seen: None,
+            scale_tried: None,
+            settings: Watcher::default(),
+            settings_read: None,
+            flattener: None,
         })
     }
 
@@ -448,7 +524,8 @@ impl Engine {
     /// Right after calling a stratagem in: show it as active until the screen says otherwise.
     pub fn mark_called(&mut self, index: usize) -> bool {
         match self.slots.values_mut().find(|s| s.index == index) {
-            Some(s) if s.status != Status::Active => {
+            // a prefilled slot stays as the loadout screen showed it: nothing on screen would ever end an assumed call-in
+            Some(s) if s.status != Status::Active && !s.prefilled => {
                 (s.status, s.next, s.fill, s.fill_at, s.ends) = (Status::Active, None, 0.0, Instant::now(), None);
                 s.assumed = Some(Instant::now());
                 s.lands = None; // a new call-in: not past "Activating" yet
@@ -556,13 +633,111 @@ impl Engine {
             locate(&cfg.process_name).ok_or_else(|| format!("game not running: {}", crate::capture::diagnose(&cfg.process_name)))?;
         self.source = Some(fg.source);
         self.measured = Some((fg.w, fg.h));
-        // a size set by hand wins: when the window is hidden from us, the fallbacks can only guess it
-        if let Some((w, h)) = cfg.game_size() {
+        if self.settings_read.is_none_or(|t| t.elapsed() >= SETTINGS_PERIOD) {
+            self.settings_read = Some(Instant::now());
+            self.settings.poll();
+        }
+        // when the window is hidden from us, the fallbacks can only guess its size: the game's own setting says it.
+        // A size set by hand wins over everything, when the game's settings are not followed or don't hold one.
+        let saved = self.settings.size.filter(|_| cfg.read_game_settings);
+        let by_hand = cfg.game_size().filter(|_| saved.is_none());
+        let guessed = matches!(fg.source, Source::LastKnown | Source::MainScreen);
+        if let Some((w, h)) = by_hand.or(saved.filter(|_| guessed)) {
             (fg.w, fg.h) = (w, h);
         }
-        let (x0, y0, x1, y1) = column_box(fg.w, fg.h, cfg.icon_scale);
-        let col = self.grabber.grab(fg.x + x0 as i32, fg.y + y0 as i32, (x1 - x0) as i32, (y1 - y0) as i32)?;
-        Ok(self.matcher.read_rows(&col, fg.h, (x0, y0), cfg.icon_scale))
+        let scale = self.icon_scale(cfg);
+        let flat = menu_box(fg.w, fg.h, scale);
+        let col = match Warp::new(scale, self.hud_curve(cfg), fg.h) {
+            None => {
+                self.flattener = None;
+                let (x0, y0, x1, y1) = flat;
+                self.grabber.grab(fg.x + x0 as i32, fg.y + y0 as i32, (x1 - x0) as i32, (y1 - y0) as i32)?
+            }
+            Some(warp) => {
+                let (x0, y0, x1, y1) = warp.source_box(flat, fg.w);
+                if self.flattener.as_ref().is_none_or(|f| f.warp != warp || f.flat != flat || f.origin != (x0, y0)) {
+                    self.flattener = Some(Flattener::new(warp, flat, (x0, y0)));
+                }
+                let img = self.grabber.grab(fg.x + x0 as i32, fg.y + y0 as i32, (x1 - x0) as i32, (y1 - y0) as i32)?;
+                self.flattener.as_ref().expect("just set").apply(&img)
+            }
+        };
+        let rows = self.matcher.read_rows(&col, fg.h, (flat.0, flat.1), scale);
+        // nothing at this scale: the game's HUD scale may differ, unless it is known (set by hand, or from the game's
+        // settings) or the HUD is curved, where the search below can't place the flat HUD
+        if rows.is_empty()
+            && cfg.read_game_settings
+            && self.settings.hud.is_none()
+            && self.hud_curve(cfg) == 0.0
+            && self.scale_tried.is_none_or(|t| t.elapsed() >= SCALE_PERIOD)
+        {
+            self.scale_tried = Some(Instant::now());
+            let (x0, y0, x1, y1) = hud_scale_box(fg.w, fg.h);
+            let img = self.grabber.grab(fg.x + x0 as i32, fg.y + y0 as i32, (x1 - x0) as i32, (y1 - y0) as i32)?;
+            let found = self.matcher.find_hud_scale(&img, fg.h, (x0, y0)).map(|(s, _)| s);
+            self.note_hud_scale(found);
+        }
+        Ok(rows)
+    }
+
+    /// The HUD scale the rows are read at: the game's own setting, else the one found on screen, else the one set by
+    /// hand; and that one alone when the game's settings are not to be followed.
+    pub fn icon_scale(&self, cfg: &Config) -> f64 {
+        if !cfg.read_game_settings {
+            cfg.icon_scale
+        } else if let Some(hud) = self.settings.hud {
+            hud.scale / GAME_SCALE_AT_ONE
+        } else {
+            self.hud_scale.unwrap_or(cfg.icon_scale)
+        }
+    }
+
+    /// The HUD curve the column is flattened for: the game's own setting; the one set by hand when the game's
+    /// settings are not to be followed or can't be found, as a curve can't be found on screen.
+    pub fn hud_curve(&self, cfg: &Config) -> f64 {
+        let game = self.settings.hud.filter(|_| cfg.read_game_settings).map(|h| h.curve);
+        game.or(cfg.curve_set()).unwrap_or(0.0)
+    }
+
+    /// For the Scan key's panel: whether the game's HUD settings were found, the game's HUD Scale and HUD Curve the
+    /// rows are read at, and the resolution the game saved. Reads the files, which are there whether the game runs
+    /// or not.
+    pub fn hud_in_use(&mut self, cfg: &Config) -> (bool, f64, f64, Option<(usize, usize)>) {
+        self.settings.poll();
+        let (file, scale, curve) = self.hud_values(cfg);
+        (file, scale, curve, self.settings.size)
+    }
+
+    fn hud_values(&self, cfg: &Config) -> (bool, f64, f64) {
+        (self.settings.hud.is_some(), self.icon_scale(cfg) * GAME_SCALE_AT_ONE, self.hud_curve(cfg))
+    }
+
+    /// Looks at the game's settings files again; they are there whether the game runs or not.
+    pub fn poll_game_settings(&mut self) {
+        self.settings.poll();
+    }
+
+    /// The key bindings read from the game's settings, if found.
+    pub fn game_keys(&self) -> Option<GameKeys> {
+        self.settings.keys.clone()
+    }
+
+    /// The HUD settings read from the game's settings file, if found.
+    pub fn game_hud(&self) -> Option<GameHud> {
+        self.settings.hud
+    }
+
+    /// A HUD scale search's result. It is taken once read the same twice in a row, so one frame of scenery that
+    /// happens to look like Reinforce changes nothing; none found keeps the scale known. Returns whether it changed.
+    fn note_hud_scale(&mut self, found: Option<f64>) -> bool {
+        let again = found.zip(self.scale_seen).is_some_and(|(a, b)| (a - b).abs() <= SCALE_AGREE);
+        self.scale_seen = found;
+        let Some(s) = found.filter(|_| again) else { return false };
+        if self.hud_scale.is_some_and(|h| (h - s).abs() <= SCALE_AGREE) || (self.hud_scale.is_none() && (s - 1.0).abs() <= SCALE_AGREE) {
+            return false;
+        }
+        self.hud_scale = Some(s);
+        true
     }
 
     /// Fill a slot. A different stratagem replaces the current one with a better reading, or when it
@@ -594,6 +769,34 @@ impl Engine {
         true
     }
 
+    /// Through the game's overlay one icon can pass for another (a Precision Strike called in read as SEAF Artillery): an
+    /// overlaid row naming a stratagem no slot holds is read as its slot's own.
+    fn keep_overlaid(&self, rows: &[Row]) -> Vec<Row> {
+        rows.iter()
+            .map(|r| {
+                let overlaid = matches!(r.status, Status::Active | Status::Cooldown | Status::Unavailable)
+                    || r.fill_top > OVERLAID_FILL
+                    || r.fill_bottom > OVERLAID_FILL;
+                match self.slots.get(&r.slot) {
+                    Some(cur) if overlaid && cur.index != r.index && !cur.prefilled && self.slots.values().all(|s| s.index != r.index) => {
+                        Row { index: cur.index, sure: cur.sure, ..r.clone() }
+                    }
+                    _ => r.clone(),
+                }
+            })
+            .collect()
+    }
+
+    /// Whether the stratagem menu is open on screen now, as the player may have left it open. Read twice, as a
+    /// menu closing after a code was entered still shows for a moment.
+    pub fn menu_showing(&mut self, cfg: &Config) -> bool {
+        let mut open = || self.read(cfg).is_ok_and(|rows| self.open_menu(&rows).is_some());
+        open() && {
+            sleep(MENU_STILL_OPEN);
+            open()
+        }
+    }
+
     /// The rows' layout as (slot, stratagem) when they are the open menu: every slot from the first on, at least
     /// MENU_OPEN_ROWS of them, each read surely, starting with Reinforce, which every mission lists first.
     fn open_menu(&self, rows: &[Row]) -> Option<Vec<(usize, usize)>> {
@@ -611,6 +814,11 @@ impl Engine {
         let now: Vec<(usize, usize)> = self.slots.iter().map(|(&k, s)| (k, s.index)).collect();
         let shown: Vec<(usize, usize)> = rows.iter().map(|r| (r.slot, r.index)).collect();
         if now == shown {
+            return false;
+        }
+        // a reading that stops where busy slots begin missed their covered icons: they are still in the menu
+        let busy = |s: &Slot| matches!(s.status, Status::Cooldown | Status::Active | Status::Unavailable);
+        if now.starts_with(&shown) && self.slots.range(shown.len()..).all(|(_, s)| busy(s)) {
             return false;
         }
         let mut by_stratagem: HashMap<usize, Slot> = std::mem::take(&mut self.slots).into_values().map(|s| (s.index, s)).collect();
@@ -704,6 +912,7 @@ impl Engine {
 
     /// The scan step once the rows are read (`t`: when the scan started); apart so tests can feed rows.
     fn update(&mut self, rows: &[Row], cfg: &Config, t: Instant) -> bool {
+        let rows = &self.keep_overlaid(rows);
         self.focused = true;
         self.last_error = None;
         if !rows.is_empty() {
@@ -719,6 +928,13 @@ impl Engine {
         self.scan_ms = t.elapsed().as_secs_f64() * 1000.0;
         // the open menu, read the same on confirm_scans scans in a row, lays the slots out as it shows them
         let mut changed = false;
+        // the mission HUD is up: the loadout screen's stratagems are no longer unavailable, only not read yet
+        if !rows.is_empty() {
+            for s in self.slots.values_mut().filter(|s| s.prefilled && s.status == Status::Unavailable) {
+                s.status = Status::Unknown;
+                changed = true;
+            }
+        }
         match self.open_menu(rows) {
             Some(layout) => {
                 let n = match &self.layout {
@@ -851,6 +1067,8 @@ impl Engine {
     /// one reading. The open menu lists every slot, so a slot still only known from the loadout screen is not part
     /// of this mission and goes. Returns whether the loadout changed.
     fn menu_read(&mut self, reads: &[Vec<Row>]) -> bool {
+        let reads: Vec<Vec<Row>> = reads.iter().map(|rows| self.keep_overlaid(rows)).collect();
+        let reads = &reads[..];
         let mut changed = false;
         if let Some(open) = reads.iter().rev().find(|rows| self.open_menu(rows).is_some()) {
             changed |= self.relayout(open);
@@ -889,8 +1107,9 @@ fn code_keys<'a>(code: &'a str, cfg: &'a Config) -> impl Iterator<Item = &'a str
 }
 
 /// Enter a stratagem's code ("UDRL..."), then throw it when `throw` is set and a throw key is bound. Does not need
-/// the engine, so scanning carries on meanwhile.
-pub fn fire(code: &str, cfg: &Config, throw: bool) -> Result<(), String> {
+/// the engine, so scanning carries on meanwhile. `open`: the menu is already open (see Engine::menu_showing), so a
+/// toggling menu key is tapped twice, to close it and open it afresh.
+pub fn fire(code: &str, cfg: &Config, throw: bool, open: bool) -> Result<(), String> {
     if Engine::game_focused(cfg).is_none() {
         let (pid, name) = crate::capture::foreground_owner();
         let game = locate(&cfg.process_name).map_or("not found".to_string(), |g| format!("pid {} via {:?}", g.pid, g.source));
@@ -900,10 +1119,16 @@ pub fn fire(code: &str, cfg: &Config, throw: bool) -> Result<(), String> {
     let gap = Duration::from_millis(cfg.key_delay_ms);
     if cfg.menu_mode == "hold" {
         input::down(&cfg.menu_key)?;
+        sleep(Duration::from_millis(cfg.menu_open_delay_ms));
     } else {
+        if open {
+            // close it first: one tap alone would close it, and arrows already entered would spoil the code
+            input::tap(&cfg.menu_key, cfg.key_hold_ms)?;
+            sleep(Duration::from_millis(cfg.menu_open_delay_ms));
+        }
         input::tap(&cfg.menu_key, cfg.key_hold_ms)?;
+        sleep(Duration::from_millis(cfg.menu_open_delay_ms));
     }
-    sleep(Duration::from_millis(cfg.menu_open_delay_ms));
     let mut result = Ok(());
     for key in code_keys(code, cfg) {
         if let Err(e) = input::tap(key, cfg.key_hold_ms) {
@@ -932,6 +1157,8 @@ mod tests {
     use std::sync::Arc;
 
     use serde_json::json;
+
+    use crate::matcher::column_box;
 
     use super::*;
     use crate::img::Img;
@@ -1117,6 +1344,23 @@ mod tests {
         ] {
             let cfg = c(given);
             assert_eq!((cfg.resolution.as_str(), cfg.game_size()), (want, size), "{given:?}");
+        }
+    }
+
+    #[test]
+    fn config_hud_curve_is_auto_or_zero_to_one() {
+        let c = |v: &str| Config::from_json(&json!({ "hud_curve": v }));
+        assert_eq!((Config::default().hud_curve.as_str(), Config::default().curve_set()), ("auto", None));
+        for (given, want, set) in [
+            ("0.7", "0.7", Some(0.7)),
+            ("0", "0", Some(0.0)),
+            ("1", "1", Some(1.0)),
+            (" AUTO ", "auto", None),
+            ("1.5", "auto", None),
+            ("x", "auto", None),
+        ] {
+            let cfg = c(given);
+            assert_eq!((cfg.hud_curve.as_str(), cfg.curve_set()), (want, set), "{given:?}");
         }
     }
 
@@ -1551,6 +1795,54 @@ mod tests {
     }
 
     #[test]
+    fn a_cooldown_never_reads_back_to_active_and_counts_from_its_start() {
+        let mut e = engine();
+        let barrage = idx(&e, "Orbital 120mm HE Barrage");
+        feed_n(&mut e, &[Row { fill_top: 1.0, ..row(barrage, 3, Status::Active) }], 2);
+        feed_n(&mut e, &[Row { fill_bottom: 1.0, ..row(barrage, 3, Status::Cooldown) }], 2);
+        assert_eq!(view(&e, 3).status, Status::Cooldown);
+        // the icon stays covered: read as on its way again, it stays cooling
+        feed_n(&mut e, &[Row { fill_top: 1.0, ..row(barrage, 3, Status::Active) }], 4);
+        assert_eq!(view(&e, 3).status, Status::Cooldown);
+        // no timer read and a fill that never drains: the end is the cooldown's start plus its length
+        let (left, timed) = left(&e, 3);
+        let length = e.cooldown_s(barrage);
+        assert!(!timed && (left - length).abs() < 2.0, "{left} s left of a {length} s cooldown");
+    }
+
+    #[test]
+    fn an_unreadable_line_between_two_cooldown_readings_doesnt_hold_the_change_back() {
+        let mut e = engine();
+        let napalm = idx(&e, "Orbital Napalm Barrage");
+        feed_n(&mut e, &[Row { fill_top: 1.0, ..row(napalm, 3, Status::Active) }], 2);
+        let cooling = Row { fill_bottom: 1.0, timer: Some(213), ..row(napalm, 3, Status::Cooldown) };
+        let unreadable = Row { fill_bottom: 1.0, ..row(napalm, 3, Status::Unknown) };
+        feed(&mut e, std::slice::from_ref(&cooling));
+        feed(&mut e, std::slice::from_ref(&unreadable));
+        feed(&mut e, std::slice::from_ref(&cooling));
+        assert_eq!(view(&e, 3).status, Status::Cooldown);
+    }
+
+    #[test]
+    fn an_open_menu_read_short_of_busy_slots_keeps_them() {
+        let mut e = engine();
+        let all = ["Reinforce", "SoS Beacon", "Resupply", "Orbital Precision Strike", "Orbital Laser", "Orbital 120mm HE Barrage"];
+        let (whole, first_four) = (menu(&e, &all), menu(&e, &all[..4]));
+        let (reinforce, laser, barrage) = (idx(&e, "Reinforce"), idx(&e, "Orbital Laser"), idx(&e, "Orbital 120mm HE Barrage"));
+        feed_n(&mut e, &whole, 2);
+        feed_n(&mut e, &[row(reinforce, 0, Status::Ready), cooling(laser, 4, 1.0, Some(200)), cooling(barrage, 5, 1.0, Some(150))], 2);
+        // the open menu again, its covered rows unread: the reading stops after the Precision Strike
+        feed_n(&mut e, &first_four, 3);
+        assert_eq!(names(&e), all);
+        assert_eq!((view(&e, 4).status, view(&e, 5).status), (Status::Cooldown, Status::Cooldown));
+        // a ready slot past the reading does go, as a used SOS Beacon leaving the menu would
+        let mut e = engine();
+        feed_n(&mut e, &whole, 2);
+        feed_n(&mut e, &first_four, 3);
+        assert_eq!(names(&e), all[..4]);
+    }
+
+    #[test]
     fn the_loadout_card_fills_the_slots_unavailable_in_menu_order() {
         let mut e = engine();
         let c = card(&e, &["Reinforce", "SoS Beacon", "Resupply", "Orbital Laser"]);
@@ -1572,11 +1864,87 @@ mod tests {
         // the closed HUD shows Reinforce: confirmed, with its status as read
         feed_n(&mut e, &[row(reinforce, 0, Status::Ready)], 2);
         assert_eq!((e.mission_slots(), view(&e, 0).status), (1, Status::Ready));
-        assert_eq!(view(&e, 3).status, Status::Unavailable, "not seen in the mission yet");
+        assert_eq!(view(&e, 3).status, Status::Unknown, "not seen in the mission yet: no longer unavailable once the HUD is up");
         // another stratagem read where the card said otherwise replaces it
         feed_n(&mut e, &[row(railcannon, 3, Status::Ready)], 2);
         assert_eq!(names(&e)[3], "Orbital Railcannon Strike");
         assert!(!e.prefill(card(&e, &["Reinforce"])), "slots read in a mission are never prefilled over");
+    }
+
+    #[test]
+    fn the_games_key_bindings_replace_those_set_by_hand_when_followed() {
+        let keys =
+            GameKeys { menu_key: Some("lctrl".into()), menu_mode: Some("toggle".into()), up: Some("up".into()), ..GameKeys::default() };
+        let by_hand = Config { menu_key: "x".into(), up: "i".into(), down: "k".into(), ..Config::default() };
+        let c = by_hand.clone().with_game_keys(Some(&keys));
+        assert_eq!((c.menu_key.as_str(), c.menu_mode.as_str(), c.up.as_str()), ("lctrl", "toggle", "up"));
+        assert_eq!(c.down, "k", "one the game's settings don't give stays as set");
+        let c = Config { read_game_settings: false, ..by_hand.clone() }.with_game_keys(Some(&keys));
+        assert_eq!((c.menu_key.as_str(), c.menu_mode.as_str(), c.up.as_str()), ("x", "hold", "i"));
+        assert_eq!(by_hand.clone().with_game_keys(None).menu_key, "x");
+    }
+
+    #[test]
+    fn the_games_hud_settings_are_followed_unless_set_by_hand() {
+        let mut e = engine();
+        let auto = Config { icon_scale: 1.25, hud_curve: "0.3".into(), ..Config::default() };
+        let by_hand = Config { read_game_settings: false, ..auto.clone() };
+        // no settings file: the scale and the curve are the ones set by hand, until a scale is found on screen
+        assert_eq!((e.icon_scale(&auto), e.hud_curve(&auto)), (1.25, 0.3));
+        e.hud_scale = Some(0.86);
+        assert_eq!(e.icon_scale(&auto), 0.86);
+        assert!(!e.hud_values(&auto).0);
+        e.settings.hud = Some(GameHud { scale: 0.9 * 1.1, curve: 0.7 });
+        let (file, scale, curve) = e.hud_values(&auto);
+        assert!(file && (scale - 0.99).abs() < 1e-9 && curve == 0.7, "{scale} {curve}");
+        assert!((e.icon_scale(&auto) - 1.1).abs() < 1e-9);
+        assert_eq!((e.icon_scale(&by_hand), e.hud_curve(&by_hand)), (1.25, 0.3));
+        assert_eq!(e.hud_curve(&Config { hud_curve: "auto".into(), ..by_hand }), 0.0, "auto, of an earlier build: flat");
+    }
+
+    #[test]
+    fn a_hud_scale_is_taken_once_read_twice_and_icon_scale_set_by_hand_wins() {
+        let mut e = engine();
+        let auto = Config::default();
+        assert!(!e.note_hud_scale(Some(0.85)), "a single reading");
+        assert!(!e.note_hud_scale(None));
+        assert!(!e.note_hud_scale(Some(0.85)), "not twice in a row");
+        assert!(e.note_hud_scale(Some(0.86)));
+        assert_eq!(e.icon_scale(&auto), 0.86);
+        assert!(!e.note_hud_scale(None) && !e.note_hud_scale(None), "nothing found keeps it");
+        assert_eq!(e.icon_scale(&auto), 0.86);
+        let by_hand = Config { read_game_settings: false, icon_scale: 1.25, ..Config::default() };
+        assert_eq!(e.icon_scale(&by_hand), 1.25);
+        assert!(!e.note_hud_scale(Some(1.0)) && e.note_hud_scale(Some(1.0)), "back to the default");
+        assert_eq!(e.icon_scale(&auto), 1.0);
+        let mut fresh = engine();
+        assert!(!fresh.note_hud_scale(Some(1.0)) && !fresh.note_hud_scale(Some(1.0)), "the default needs no change");
+    }
+
+    #[test]
+    fn a_stratagem_under_the_overlay_keeps_its_slot() {
+        let mut e = engine();
+        let (precision, artillery) = (idx(&e, "Orbital Precision Strike"), idx(&e, "SEAF Artillery"));
+        feed_n(&mut e, &[row(precision, 3, Status::Ready)], 2);
+        // called in: the overlay comes down from the top, and the icon under it reads as another stratagem
+        let misread = Row { fill_top: 0.6, ..row(artillery, 3, Status::Active) };
+        feed_n(&mut e, &[misread], TAKEOVER_SCANS as usize + 2);
+        assert_eq!(names(&e)[3], "Orbital Precision Strike");
+        // a stratagem that comes in clean still takes the slot
+        feed_n(&mut e, &[row(artillery, 3, Status::Ready)], TAKEOVER_SCANS as usize + 2);
+        assert_eq!(names(&e)[3], "SEAF Artillery");
+    }
+
+    #[test]
+    fn a_prefilled_slot_says_so_and_a_call_in_leaves_it_as_it_is() {
+        let mut e = engine();
+        e.prefill(card(&e, &["Reinforce", "SoS Beacon", "Resupply", "Orbital Laser"]));
+        assert!(view(&e, 3).prefilled);
+        assert!(!e.mark_called(idx(&e, "Orbital Laser")), "nothing on screen would end the assumed call-in");
+        assert_eq!(view(&e, 3).status, Status::Unavailable);
+        let reinforce = idx(&e, "Reinforce");
+        feed_n(&mut e, &[row(reinforce, 0, Status::Ready)], 2);
+        assert!(!view(&e, 0).prefilled, "read in the mission");
     }
 
     #[test]

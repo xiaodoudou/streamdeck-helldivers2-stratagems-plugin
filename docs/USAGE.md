@@ -29,7 +29,7 @@ Each new Stratagem Slot key takes the first free slot. To change it, select the 
 
 ## Matching the game's controls
 
-The plugin calls a stratagem in the way you would: it opens the stratagem menu and presses the arrow keys of the code. So its inputs have to match your key bindings in the game. Select the Scan key and set them in its settings panel; each change is saved as you make it, and a value out of range is outlined in red with the reason:
+The plugin calls a stratagem in the way you would: it opens the stratagem menu and presses the arrow keys of the code. So its inputs have to match your key bindings in the game. With *Read settings from the game* checked, as it is by default, the plugin takes them from the game's own key bindings: the Scan key's settings panel shows them greyed out, and there is nothing to set. One it can't find there says so in red and is yours to set, as they all are with the box unchecked; each change is saved as you make it, and a value out of range is outlined in red with the reason:
 
 - *Stratagem menu* is the key that opens the menu (Left Ctrl by default).
 - *Menu mode* must match the game's own option for the stratagem menu: *Hold while entering* if you hold the key, *Tap to toggle* if a tap opens the menu and the next one closes it.
@@ -93,10 +93,15 @@ They are on the Scan key's settings panel and apply to every key.
 | Auto scan | On (checked) | Reads the screen every *Scan period*. Unchecked: only the Scan key reads it |
 | Open the menu at mission start | On (checked) | Reads the loadout when a mission starts, as described above |
 | Scan period | 0.15 s | Time between two reads (0.1 to 60 s). For a few seconds after you call a stratagem in, the plugin reads every 50 ms to catch the change |
+| No cooldown lock | Off | Checked: a stratagem key types its code even while the plugin shows the stratagem cooling down, unavailable or on its way, and the game decides. Nothing is thrown after such a code, even with *Throw after calling in*, and a Stratagem Setup key still skips what isn't ready |
+| Show seconds left | On (checked) | A key cooling down shows the seconds left in large digits across its icon: from the game's timer when one is on screen, else estimated from the fill |
 | Confirm after | 2 | How many reads in a row must see a stratagem before its key shows it (1 to 10) |
-| Icon scale | 1 | Only for a HUD scale other than the game's default (0.5 to 2) |
-| Game resolution | auto | The game's size in pixels. *auto* measures the game's window, and the line under the box shows what was found. Type a size such as `2560x1440` only when that is wrong: when Windows hides the game's window from the plugin, the plugin falls back to the main screen's size, which differs from the game's if the game doesn't run at the screen's resolution |
-| Stratagem menu, Menu mode, Up, Down, Left, Right, Throw, Throw after calling in | Left Ctrl, Hold, W, S, A, D, none, off | See [Matching the game's controls](#matching-the-games-controls) |
+| Read settings from the game | On (checked) | The plugin follows the game's HUD Scale, HUD Curve, resolution and key bindings (the stratagem menu key and whether it is held or tapped, the four arrows, and Fire for the throw), read from the settings the game saves: their boxes show them, greyed out. A value the game's settings don't give says so in red, and its box opens for you to set. Unchecked: every box is yours to set |
+| HUD scale | the game's | The game's HUD Scale (0.45 to 1.8), when set by hand. Without the game's settings, the plugin also looks for the scale on screen |
+| HUD curve | the game's | The game's HUD Curve (0 to 1), when set by hand. The plugin flattens a curved HUD before reading it |
+| Game resolution | the game's | The game's size in pixels. The plugin measures the game's window, and the line under the box shows what was found. When Windows hides the window from the plugin, it takes the resolution the game saved. Set by hand, *auto* measures the window, and a size such as `2560x1440` is used as typed: the fallback is then the main screen's size, which differs from the game's if the game doesn't run at the screen's resolution |
+| Stratagem menu, Menu mode, Up, Down, Left, Right, Throw | the game's | See [Matching the game's controls](#matching-the-games-controls). Set by hand, they start at Left Ctrl, Hold, W, S, A, D and none |
+| Throw after calling in | Off | Checked: a slot key throws its stratagem right after the code |
 | Menu open delay | 120 ms | Wait after opening the menu, before the first arrow |
 | Scan menu wait | 350 ms | Added to *Menu open delay*: the longest the plugin waits for a menu it opened to show. It reads the menu as soon as it has settled, and closes it right away |
 | Key hold | 35 ms | How long each key is held down |
@@ -108,4 +113,5 @@ If the game misses arrows, raise *Key hold* and *Delay between keys* a little. I
 
 - The plugin reads English status words only, so with the game in another language the keys can't show cooldowns. [TRANSLATIONS.md](TRANSLATIONS.md) explains how to add a language.
 - It reads the game's pixels, so the stratagem panel in the top-left corner must be visible: a window over it hides it from the plugin too.
-- It has been tested at 2560x1440, with the game's default HUD.
+- It has been tested at 2560x1440 and 1280x720, with HUD Scale 0.75 to 1.25 and every HUD Curve from 0 to 1. Other resolutions are read as the same 16:9 picture shrunk or enlarged; an ultrawide screen with a curved HUD has not been tried.
+- HUD Edge Offset is not taken into account: leave it at 0.

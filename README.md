@@ -21,7 +21,7 @@ A Stream Deck plugin for Helldivers 2. It reads your loadout from the game's scr
 - **Calls stratagems in.** Press a key and the plugin enters the code with your own key bindings, in hold or toggle mode. It refuses a stratagem that isn't ready, and never types into another window. A Stratagem Setup key calls two to four of them in with one press, throwing each in turn.
 - **Stays out of the way.** While the game is closed it captures nothing and only checks every two seconds whether the game has started. The Scan key turns into a start button that launches the game through Steam.
 
-The plugin only looks at the screen and presses keys, the way you do. It doesn't open the game's process, read its memory or touch its files.
+The plugin only looks at the screen and presses keys, the way you do. It doesn't open the game's process, read its memory or touch its files. It only reads the settings the game saves for you, to match your HUD Scale, HUD Curve, resolution and key bindings.
 
 ## Getting started
 
@@ -29,7 +29,7 @@ You need Windows 10 or later, the Stream Deck app 7.1 or later, and Helldivers 2
 
 1. Download `com.xiaodoudou.helldivers2-stratagems.streamDeckPlugin` from the [latest release](https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/releases/latest) and open it. Stream Deck installs the plugin.
 2. In the Stream Deck app, drag *Scan Now*, *Clear Stratagem Slots* and a few *Stratagem Slot* keys from the **Helldivers 2 Stratagems** category onto a profile.
-3. Select the Scan key and set the stratagem menu key, the menu mode and the arrow keys to match your bindings in the game.
+3. Select the Scan key and check that its panel shows your key bindings and HUD settings: the plugin reads them from the game's own settings.
 4. Start a mission.
 
 [docs/USAGE.md](docs/USAGE.md) explains the keys and every setting. To build it yourself, see [docs/INSTALLATION.md](docs/INSTALLATION.md).
