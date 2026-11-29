@@ -70,4 +70,4 @@ These come from the game's own text files. [languages/status_words.json](../lang
 
 ## For maintainers
 
-`tools/make_language_examples.py` draws the examples above from the full screenshots in `data/samples/`, which are not in git (they are several megabytes each). The word list was read offline from the game's install folder; nothing reads the game's files at run time.
+`tools/make_language_examples.py` draws the examples above from the full screenshots in `data/samples/`, which are not in git (they are several megabytes each). The word list was read offline from the game's install folder; nothing reads the game's install folder at run time.

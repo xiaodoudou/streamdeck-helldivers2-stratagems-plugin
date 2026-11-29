@@ -18,7 +18,8 @@ const BADGE_FRAC: f64 = 0.55; // the use-count badge covers the lower-right of t
 const FRAME_FRAC: f64 = 0.12; // lookalikes share the coloured frame, so identity is scored on the glyph
 const ROW0_Y: f64 = 108.0; // top of the first menu row (Reinforce) at 2560x1440
 const ROW_PITCH: f64 = 70.0;
-const MAX_ROWS: usize = 13;
+const MAX_ROWS: usize = 13; // slots read whatever gaps there are; past them, only a menu that carries on is read
+const MENU_END_GAP: usize = 2; // empty slots in a row past MAX_ROWS that end the menu
 const ROW_MIN: f32 = 0.55; // whole-icon score: real rows, dimmed included, >= 0.69; empty spots <= 0.40
 const ROW_MIN_ISOLATED: f32 = 0.80; // rows after an empty slot are never dimmed (seen >= 0.93)
 const ROW_KEEP: f32 = 0.60; // a slot still showing last scan's stratagem skips the ranking
@@ -271,6 +272,29 @@ pub fn column_box(w: usize, h: usize, icon_scale: f64) -> (usize, usize, usize, 
     (x0, (h as f64 * 0.03) as usize, x1, (h as f64 * 0.72) as usize)
 }
 
+/// The icon column down to the bottom of the frame, for a menu longer than column_box holds (a mission can add
+/// stratagems past the thirteenth).
+pub fn menu_box(w: usize, h: usize, icon_scale: f64) -> (usize, usize, usize, usize) {
+    let (x0, y0, x1, _) = column_box(w, h, icon_scale);
+    (x0, y0, x1, h)
+}
+
+pub const HUD_SCALE_MIN: f64 = 0.5;
+pub const HUD_SCALE_MAX: f64 = 2.0;
+const SCALE_NEAR: f64 = 0.04; // sizes this share either side of the small copies' best are scored in full
+const SCALE_LOW_MIN: f32 = 0.60; // small copies' best score below which no size is scored in full
+const SCALE_MIN: f32 = 0.80; // Reinforce's whole-icon score at the right scale (scenery reaches 0.60)
+
+/// Where the first HUD row (Reinforce) can be at any HUD scale inside a w x h game frame: (x0, y0, x1, y1).
+pub fn hud_scale_box(w: usize, h: usize) -> (usize, usize, usize, usize) {
+    let f = h as f64 / REF_HEIGHT;
+    let x0 = ((REF_X * HUD_SCALE_MIN - X_TOL) * f).round().max(0.0) as usize;
+    let y0 = ((ROW0_Y * HUD_SCALE_MIN - X_TOL) * f).round().max(0.0) as usize;
+    let x1 = ((((REF_X + REF_ICON) * HUD_SCALE_MAX + X_TOL) * f).round() as usize).min(w);
+    let y1 = ((((ROW0_Y + REF_ICON) * HUD_SCALE_MAX + X_TOL) * f).round() as usize).min(h);
+    (x0, y0, x1, y1)
+}
+
 // The player's card on the loadout screen before a mission, at 2560x1440. Its "Mission Stratagems" row starts with
 // the CARD_COMMON stratagems every mission gives (Reinforce, SOS Beacon, Resupply), drawn like the menu's icons; the
 // row under it holds the four the player chose, larger and without their frame. The mission's own stratagems follow
@@ -347,21 +371,7 @@ impl Matcher {
         if self.sized.as_ref().is_some_and(|s| s.size == size) {
             return;
         }
-        let badge = (size as f64 * BADGE_FRAC) as usize;
-        let band = (size as f64 * FRAME_FRAC).round() as usize;
-        let mut whole_idx = Vec::new();
-        let mut glyph_idx = Vec::new();
-        for y in 0..size {
-            for x in 0..size {
-                if x >= badge && y >= badge {
-                    continue;
-                }
-                whole_idx.push(y * size + x);
-                if x >= band && y >= band && x < size - band && y < size - band {
-                    glyph_idx.push(y * size + x);
-                }
-            }
-        }
+        let (whole_idx, glyph_idx) = masks(size);
         let mut whole = Vec::new();
         let mut glyph = Vec::new();
         let mut images = Vec::new();
@@ -384,7 +394,11 @@ impl Matcher {
         let x = (REF_X * f).round() as isize - origin.0 as isize;
         let mut rows = Vec::new();
         let mut gap = false;
-        for k in 0..MAX_ROWS {
+        let mut empty = 0;
+        for k in 0.. {
+            if k >= MAX_ROWS && empty >= MENU_END_GAP {
+                break;
+            }
             let y = ((ROW0_Y + ROW_PITCH * k as f64) * f).round() as isize - origin.1 as isize;
             let win = col.crop(x - pad, y - pad, size + 2 * pad as usize, size + 2 * pad as usize);
             if win.w < size || win.h < size {
@@ -406,15 +420,56 @@ impl Matcher {
                         .filter(|c| !c.is_empty());
                     let timer = line.timer;
                     let landed = line.landed;
-                    rows.push(Row { index, score, sure, slot: k, status: line.status, fill_bottom, fill_top, badge, timer, code, landed })
+                    rows.push(Row { index, score, sure, slot: k, status: line.status, fill_bottom, fill_top, badge, timer, code, landed });
+                    empty = 0;
                 }
                 _ => {
                     gap = true;
+                    empty += 1;
                     self.last.remove(&k);
                 }
             }
         }
         rows
+    }
+
+    /// The HUD scale, from where Reinforce sits in the first row: one pixel off costs most of the score, so every size
+    /// is ranked small and the best few scored in full. `img` is captured at `origin` of the frame.
+    pub fn find_hud_scale(&self, img: &Img, h: usize, origin: (usize, usize)) -> Option<(f64, f32)> {
+        let reinforce = self.catalog.iter().position(|s| s.name == "Reinforce")?;
+        let k = h as f64 / REF_HEIGHT;
+        let window = |size: usize| {
+            let f = size as f64 / REF_ICON;
+            let pad = (4.0 * f).round() as isize;
+            let x = (REF_X * f).round() as isize - origin.0 as isize - pad;
+            let y = (ROW0_Y * f).round() as isize - origin.1 as isize - pad;
+            let win = img.crop(x, y, size + 2 * pad as usize, size + 2 * pad as usize);
+            (win.w >= size && win.h >= size).then_some((win, x.max(0) as usize, y.max(0) as usize))
+        };
+        let sizes = ((REF_ICON * k * HUD_SCALE_MIN).round() as usize).max(ROW_LOW)..=(REF_ICON * k * HUD_SCALE_MAX).round() as usize;
+        let low = std::slice::from_ref(&self.low[reinforce]);
+        let (rough_score, rough) = sizes
+            .clone()
+            .filter_map(|size| {
+                let (win, _, _) = window(size)?;
+                Some((rank_low(low, &low_crops(&win, ROW_LOW as f64 / size as f64)?)[0].0, size))
+            })
+            .max_by(|a, b| a.0.total_cmp(&b.0))?;
+        if rough_score < SCALE_LOW_MIN {
+            return None; // nothing like Reinforce at any size: the costly pass would find nothing either
+        }
+        let near = (rough as f64 * SCALE_NEAR).ceil().max(2.0) as usize;
+        let mut best: Option<(f32, f64)> = None;
+        for size in rough.saturating_sub(near).max(*sizes.start())..=(rough + near).min(*sizes.end()) {
+            let Some((win, x, y)) = window(size) else { continue };
+            let (idx, _) = masks(size);
+            let (sc, dx, dy) = best_offset(&win, &flatten(&self.raw[reinforce].resize_area(size, size).px, &idx), &idx, size);
+            if best.is_none_or(|b| sc > b.0) {
+                best = Some((sc, (x + dx + origin.0 + y + dy + origin.1) as f64 / ((REF_X + ROW0_Y) * k)));
+            }
+        }
+        let (sc, scale) = best?;
+        (sc >= SCALE_MIN && (HUD_SCALE_MIN..=HUD_SCALE_MAX).contains(&scale)).then_some(((scale * 100.0).round() / 100.0, sc))
     }
 
     /// Stratagems sharing one icon (SSSD Delivery and Upload Data) are told apart by the arrow code the
@@ -698,6 +753,26 @@ fn fill_profile(win: &Img, dx: usize, dy: usize, t: &Img, size: usize) -> (f32, 
     };
     let n = filled.len().max(1) as f32;
     (run(&mut filled.iter().rev()) as f32 / n, run(&mut filled.iter()) as f32 / n)
+}
+
+/// Pixel indices of a `size`-square icon: the whole icon less its count badge corner, and the glyph inside the frame.
+fn masks(size: usize) -> (Vec<usize>, Vec<usize>) {
+    let badge = (size as f64 * BADGE_FRAC) as usize;
+    let band = (size as f64 * FRAME_FRAC).round() as usize;
+    let mut whole_idx = Vec::new();
+    let mut glyph_idx = Vec::new();
+    for y in 0..size {
+        for x in 0..size {
+            if x >= badge && y >= badge {
+                continue;
+            }
+            whole_idx.push(y * size + x);
+            if x >= band && y >= band && x < size - band && y < size - band {
+                glyph_idx.push(y * size + x);
+            }
+        }
+    }
+    (whole_idx, glyph_idx)
 }
 
 fn flatten(px: &[f32], idx: &[usize]) -> Flat {
@@ -1064,6 +1139,29 @@ mod tests {
     fn read(m: &mut Matcher, col: &Img, origin: (usize, usize)) -> Vec<(usize, String, bool, Status)> {
         let rows = m.read_rows(col, 1440, origin, 1.0);
         rows.iter().map(|r| (r.slot, m.catalog[r.index].name.clone(), r.sure, r.status)).collect()
+    }
+
+    #[test]
+    fn a_menu_past_thirteen_rows_is_read_to_its_end() {
+        let mut m = matcher();
+        let (x0, y0, x1, y1) = menu_box(2560, 1440, 1.0);
+        let mut col = Img::new(x1 - x0, y1 - y0);
+        col.px.iter_mut().for_each(|v| *v = 30.0);
+        let picked: Vec<usize> = (0..m.catalog.len()).filter(|&i| m.lookalikes[i].is_empty()).step_by(3).take(16).collect();
+        for (k, &index) in picked.iter().enumerate() {
+            draw_row(&m, &mut col, (x0, y0), k, index, "");
+        }
+        let names = |rows: Vec<(usize, String, bool, Status)>| rows.into_iter().map(|r| (r.0, r.1)).collect::<Vec<_>>();
+        let want: Vec<(usize, String)> = picked.iter().enumerate().map(|(k, &i)| (k, m.catalog[i].name.clone())).collect();
+        assert_eq!(names(read(&mut m, &col, (x0, y0))), want);
+        // past the thirteenth slot, two empty slots end the menu: an icon further down is not part of it
+        let mut short = Img::new(x1 - x0, y1 - y0);
+        short.px.iter_mut().for_each(|v| *v = 30.0);
+        for (k, &index) in picked.iter().enumerate().take(14) {
+            draw_row(&m, &mut short, (x0, y0), k, index, "");
+        }
+        draw_row(&m, &mut short, (x0, y0), 16, picked[15], "");
+        assert_eq!(names(read(&mut m, &short, (x0, y0))), want[..14]);
     }
 
     #[test]
