@@ -2,7 +2,7 @@
 
 # How it works
 
-The plugin is one Windows program, `hd2-plugin.exe`, written in Rust. Stream Deck starts it and talks to it over a local WebSocket. It reads the game the way a person would, by looking at the screen, and calls stratagems in the way a person would, by pressing keys. It never opens the game's process or reads its memory. The only files of the game it reads are the settings the game saves, for the HUD's scale and curve, the resolution and the key bindings, in `%APPDATA%\Arrowhead\Helldivers2` and in the game's folder of Steam's `userdata`; it never writes to them.
+The plugin is one Windows program, `hd2-plugin.exe`, written in Rust. Stream Deck starts it and talks to it over a local WebSocket. It reads the game the way a person would, by looking at the screen, and calls stratagems in the way a person would, by pressing keys. It never opens the game's process, reads its memory or touches its files. It only reads the settings the game saves, for the HUD's scale and curve, the resolution and the key bindings, in `%APPDATA%\Arrowhead\Helldivers2` and in the game's folder of Steam's `userdata`.
 
 ```mermaid
 flowchart LR
