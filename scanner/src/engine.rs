@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::capture::{GameWindow, Grabber, Source, game_in_focus, locate};
 use crate::curve::{Flattener, GAME_SCALE_AT_ONE, Warp};
 use crate::data::Data;
-use crate::game_settings::{GameHud, Watcher};
+use crate::game_settings::{GameHud, GameKeys, Watcher};
 use crate::img::Img;
 use crate::input;
 pub use crate::matcher::Badge;
@@ -36,9 +36,10 @@ pub struct Config {
     pub auto_menu_scan: bool, // open the stratagem menu once when a mission starts, to read the loadout
     pub scan_period: f64,
     pub confirm_scans: u32,
-    pub icon_scale: f64,
-    pub resolution: String, // "auto" (the game window's size) or "WIDTHxHEIGHT", for when the window can't be measured
-    pub hud_curve: String,  // "auto" (the game's settings file) or the game's HUD curve, 0 to 1
+    pub read_game_settings: bool, // the HUD's scale and curve and the resolution come from the game's settings files
+    pub icon_scale: f64,          // the HUD scale set by hand: the game's HUD Scale / GAME_SCALE_AT_ONE
+    pub resolution: String,       // "auto" (the game window's size) or "WIDTHxHEIGHT", for when the window can't be measured
+    pub hud_curve: String,        // the game's HUD curve set by hand, 0 to 1 ("auto", of an earlier build: none)
     pub process_name: String,
     pub menu_key: String,
     pub menu_mode: String,
@@ -53,6 +54,7 @@ pub struct Config {
     pub key_hold_ms: u64,
     pub key_delay_ms: u64,
     pub cooldown_seconds: bool, // a cooling key shows the seconds left in its title
+    pub no_cooldown_lock: bool, // a slot key types its code whatever its status: the game decides
 }
 
 impl Default for Config {
@@ -62,6 +64,7 @@ impl Default for Config {
             auto_menu_scan: true,
             scan_period: 0.15,
             confirm_scans: 2,
+            read_game_settings: true,
             icon_scale: 1.0,
             resolution: "auto".into(),
             hud_curve: "auto".into(),
@@ -79,6 +82,7 @@ impl Default for Config {
             key_hold_ms: 35,
             key_delay_ms: 40,
             cooldown_seconds: true,
+            no_cooldown_lock: false,
         }
     }
 }
@@ -118,6 +122,26 @@ impl Config {
         }
         c.process_name = c.process_name.to_lowercase();
         c
+    }
+
+    /// These settings with the key bindings the game has, when its settings are followed: each one found replaces
+    /// the one set by hand.
+    pub fn with_game_keys(mut self, keys: Option<&GameKeys>) -> Config {
+        let Some(k) = keys.filter(|_| self.read_game_settings) else { return self };
+        for (ours, game) in [
+            (&mut self.menu_key, &k.menu_key),
+            (&mut self.menu_mode, &k.menu_mode),
+            (&mut self.up, &k.up),
+            (&mut self.down, &k.down),
+            (&mut self.left, &k.left),
+            (&mut self.right, &k.right),
+            (&mut self.throw_key, &k.throw_key),
+        ] {
+            if let Some(v) = game {
+                *ours = v.clone();
+            }
+        }
+        self
     }
 
     /// The HUD curve set by hand, if any: 0 to 1.
@@ -609,13 +633,17 @@ impl Engine {
             locate(&cfg.process_name).ok_or_else(|| format!("game not running: {}", crate::capture::diagnose(&cfg.process_name)))?;
         self.source = Some(fg.source);
         self.measured = Some((fg.w, fg.h));
-        // a size set by hand wins: when the window is hidden from us, the fallbacks can only guess it
-        if let Some((w, h)) = cfg.game_size() {
-            (fg.w, fg.h) = (w, h);
-        }
         if self.settings_read.is_none_or(|t| t.elapsed() >= SETTINGS_PERIOD) {
             self.settings_read = Some(Instant::now());
             self.settings.poll();
+        }
+        // when the window is hidden from us, the fallbacks can only guess its size: the game's own setting says it.
+        // A size set by hand wins over everything, when the game's settings are not followed or don't hold one.
+        let saved = self.settings.size.filter(|_| cfg.read_game_settings);
+        let by_hand = cfg.game_size().filter(|_| saved.is_none());
+        let guessed = matches!(fg.source, Source::LastKnown | Source::MainScreen);
+        if let Some((w, h)) = by_hand.or(saved.filter(|_| guessed)) {
+            (fg.w, fg.h) = (w, h);
         }
         let scale = self.icon_scale(cfg);
         let flat = menu_box(fg.w, fg.h, scale);
@@ -638,7 +666,7 @@ impl Engine {
         // nothing at this scale: the game's HUD scale may differ, unless it is known (set by hand, or from the game's
         // settings) or the HUD is curved, where the search below can't place the flat HUD
         if rows.is_empty()
-            && cfg.icon_scale == 1.0
+            && cfg.read_game_settings
             && self.settings.hud.is_none()
             && self.hud_curve(cfg) == 0.0
             && self.scale_tried.is_none_or(|t| t.elapsed() >= SCALE_PERIOD)
@@ -652,21 +680,46 @@ impl Engine {
         Ok(rows)
     }
 
-    /// The HUD scale the rows are read at: Icon scale when set by hand (anything but 1), else the game's own setting,
-    /// else the one found on screen.
+    /// The HUD scale the rows are read at: the game's own setting, else the one found on screen, else the one set by
+    /// hand; and that one alone when the game's settings are not to be followed.
     pub fn icon_scale(&self, cfg: &Config) -> f64 {
-        if cfg.icon_scale != 1.0 {
+        if !cfg.read_game_settings {
             cfg.icon_scale
         } else if let Some(hud) = self.settings.hud {
             hud.scale / GAME_SCALE_AT_ONE
         } else {
-            self.hud_scale.unwrap_or(1.0)
+            self.hud_scale.unwrap_or(cfg.icon_scale)
         }
     }
 
-    /// The HUD curve the column is flattened for: set by hand, else the game's own setting, else none.
+    /// The HUD curve the column is flattened for: the game's own setting; the one set by hand when the game's
+    /// settings are not to be followed or can't be found, as a curve can't be found on screen.
     pub fn hud_curve(&self, cfg: &Config) -> f64 {
-        cfg.curve_set().or(self.settings.hud.map(|h| h.curve)).unwrap_or(0.0)
+        let game = self.settings.hud.filter(|_| cfg.read_game_settings).map(|h| h.curve);
+        game.or(cfg.curve_set()).unwrap_or(0.0)
+    }
+
+    /// For the Scan key's panel: whether the game's HUD settings were found, the game's HUD Scale and HUD Curve the
+    /// rows are read at, and the resolution the game saved. Reads the files, which are there whether the game runs
+    /// or not.
+    pub fn hud_in_use(&mut self, cfg: &Config) -> (bool, f64, f64, Option<(usize, usize)>) {
+        self.settings.poll();
+        let (file, scale, curve) = self.hud_values(cfg);
+        (file, scale, curve, self.settings.size)
+    }
+
+    fn hud_values(&self, cfg: &Config) -> (bool, f64, f64) {
+        (self.settings.hud.is_some(), self.icon_scale(cfg) * GAME_SCALE_AT_ONE, self.hud_curve(cfg))
+    }
+
+    /// Looks at the game's settings files again; they are there whether the game runs or not.
+    pub fn poll_game_settings(&mut self) {
+        self.settings.poll();
+    }
+
+    /// The key bindings read from the game's settings, if found.
+    pub fn game_keys(&self) -> Option<GameKeys> {
+        self.settings.keys.clone()
     }
 
     /// The HUD settings read from the game's settings file, if found.
@@ -1819,6 +1872,37 @@ mod tests {
     }
 
     #[test]
+    fn the_games_key_bindings_replace_those_set_by_hand_when_followed() {
+        let keys =
+            GameKeys { menu_key: Some("lctrl".into()), menu_mode: Some("toggle".into()), up: Some("up".into()), ..GameKeys::default() };
+        let by_hand = Config { menu_key: "x".into(), up: "i".into(), down: "k".into(), ..Config::default() };
+        let c = by_hand.clone().with_game_keys(Some(&keys));
+        assert_eq!((c.menu_key.as_str(), c.menu_mode.as_str(), c.up.as_str()), ("lctrl", "toggle", "up"));
+        assert_eq!(c.down, "k", "one the game's settings don't give stays as set");
+        let c = Config { read_game_settings: false, ..by_hand.clone() }.with_game_keys(Some(&keys));
+        assert_eq!((c.menu_key.as_str(), c.menu_mode.as_str(), c.up.as_str()), ("x", "hold", "i"));
+        assert_eq!(by_hand.clone().with_game_keys(None).menu_key, "x");
+    }
+
+    #[test]
+    fn the_games_hud_settings_are_followed_unless_set_by_hand() {
+        let mut e = engine();
+        let auto = Config { icon_scale: 1.25, hud_curve: "0.3".into(), ..Config::default() };
+        let by_hand = Config { read_game_settings: false, ..auto.clone() };
+        // no settings file: the scale and the curve are the ones set by hand, until a scale is found on screen
+        assert_eq!((e.icon_scale(&auto), e.hud_curve(&auto)), (1.25, 0.3));
+        e.hud_scale = Some(0.86);
+        assert_eq!(e.icon_scale(&auto), 0.86);
+        assert!(!e.hud_values(&auto).0);
+        e.settings.hud = Some(GameHud { scale: 0.9 * 1.1, curve: 0.7 });
+        let (file, scale, curve) = e.hud_values(&auto);
+        assert!(file && (scale - 0.99).abs() < 1e-9 && curve == 0.7, "{scale} {curve}");
+        assert!((e.icon_scale(&auto) - 1.1).abs() < 1e-9);
+        assert_eq!((e.icon_scale(&by_hand), e.hud_curve(&by_hand)), (1.25, 0.3));
+        assert_eq!(e.hud_curve(&Config { hud_curve: "auto".into(), ..by_hand }), 0.0, "auto, of an earlier build: flat");
+    }
+
+    #[test]
     fn a_hud_scale_is_taken_once_read_twice_and_icon_scale_set_by_hand_wins() {
         let mut e = engine();
         let auto = Config::default();
@@ -1829,7 +1913,7 @@ mod tests {
         assert_eq!(e.icon_scale(&auto), 0.86);
         assert!(!e.note_hud_scale(None) && !e.note_hud_scale(None), "nothing found keeps it");
         assert_eq!(e.icon_scale(&auto), 0.86);
-        let by_hand = Config { icon_scale: 1.25, ..Config::default() };
+        let by_hand = Config { read_game_settings: false, icon_scale: 1.25, ..Config::default() };
         assert_eq!(e.icon_scale(&by_hand), 1.25);
         assert!(!e.note_hud_scale(Some(1.0)) && e.note_hud_scale(Some(1.0)), "back to the default");
         assert_eq!(e.icon_scale(&auto), 1.0);
