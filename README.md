@@ -21,7 +21,7 @@ A Stream Deck plugin for Helldivers 2. It reads your loadout from the game's scr
 - **Calls stratagems in.** Press a key and the plugin enters the code with your own key bindings, in hold or toggle mode. It refuses a stratagem that isn't ready, and never types into another window. A Stratagem Setup key calls two to four of them in with one press, throwing each in turn.
 - **Stays out of the way.** While the game is closed it captures nothing and only checks every two seconds whether the game has started. The Scan key turns into a start button that launches the game through Steam.
 
-The plugin only looks at the screen and presses keys, the way you do. It doesn't open the game's process, read its memory or touch its files.
+The plugin only looks at the screen and presses keys, the way you do. It doesn't open the game's process or read its memory. The one file it reads is the HUD settings the game saves for you, to match your HUD Scale and HUD Curve, and it never changes it.
 
 ## Getting started
 

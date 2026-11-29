@@ -93,8 +93,10 @@ They are on the Scan key's settings panel and apply to every key.
 | Auto scan | On (checked) | Reads the screen every *Scan period*. Unchecked: only the Scan key reads it |
 | Open the menu at mission start | On (checked) | Reads the loadout when a mission starts, as described above |
 | Scan period | 0.15 s | Time between two reads (0.1 to 60 s). For a few seconds after you call a stratagem in, the plugin reads every 50 ms to catch the change |
+| Show seconds left | On (checked) | A key cooling down shows the seconds left in large digits across its icon: from the game's timer when one is on screen, else estimated from the fill |
 | Confirm after | 2 | How many reads in a row must see a stratagem before its key shows it (1 to 10) |
-| Icon scale | 1 | Only for a HUD scale other than the game's default (0.5 to 2) |
+| Icon scale | 1 | The HUD scale to read at (0.5 to 2). Left at 1, the plugin follows the game's HUD Scale setting, read from the game's settings file, or finds the scale on screen when that file can't be found; any other value is used as set |
+| HUD curve | auto | The game's HUD Curve (0 to 1). *auto* reads it from the game's settings file; the plugin flattens a curved HUD before reading it. Pick a value only if the game's settings can't be found |
 | Game resolution | auto | The game's size in pixels. *auto* measures the game's window, and the line under the box shows what was found. Type a size such as `2560x1440` only when that is wrong: when Windows hides the game's window from the plugin, the plugin falls back to the main screen's size, which differs from the game's if the game doesn't run at the screen's resolution |
 | Stratagem menu, Menu mode, Up, Down, Left, Right, Throw, Throw after calling in | Left Ctrl, Hold, W, S, A, D, none, off | See [Matching the game's controls](#matching-the-games-controls) |
 | Menu open delay | 120 ms | Wait after opening the menu, before the first arrow |
@@ -108,4 +110,5 @@ If the game misses arrows, raise *Key hold* and *Delay between keys* a little. I
 
 - The plugin reads English status words only, so with the game in another language the keys can't show cooldowns. [TRANSLATIONS.md](TRANSLATIONS.md) explains how to add a language.
 - It reads the game's pixels, so the stratagem panel in the top-left corner must be visible: a window over it hides it from the plugin too.
-- It has been tested at 2560x1440, with the game's default HUD.
+- It has been tested at 2560x1440 and 1280x720, with HUD Scale 0.75 to 1.25 and every HUD Curve from 0 to 1. Other resolutions are read as the same 16:9 picture shrunk or enlarged; an ultrawide screen with a curved HUD has not been tried.
+- HUD Edge Offset is not taken into account: leave it at 0.
