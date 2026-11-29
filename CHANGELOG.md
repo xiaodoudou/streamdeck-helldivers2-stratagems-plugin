@@ -8,11 +8,11 @@ What changed in each version of the plugin, newest first. The versions follow [s
 
 - **Any HUD Scale and HUD Curve.** The plugin reads the game's HUD settings and follows them: HUD Scale from 0.75 to 1.25 and every HUD Curve, with a curved HUD straightened before it is read. Before, any HUD but the default left the keys on the signal icon, and every press was refused as unavailable. Without the game's settings file, a flat HUD's scale is found on screen; the *Icon scale* and the new *HUD curve* setting can still set them by hand.
 - **Seconds left on cooling keys.** A key cooling down shows the seconds left in large outlined digits, from the game's own timer when it is on screen. *Show seconds left* on the Scan key turns it off.
-- **A launch and a refusal on the key.** A stratagem key plays a short yellow ring when its code was typed, and pulses red inside hazard stripes when the press was refused, instead of Stream Deck's check and warning.
+- **A launch, a refusal and a cooldown's end on the key.** A stratagem key plays a short yellow ring when its code was typed, and pulses red inside hazard stripes when the press was refused, instead of Stream Deck's check and warning. When its cooldown ends, it flashes pale as a ring closes in.
 
 ### Changed
 
-- **Keys turn ready with the game's icon.** The game clears a stratagem's icon two or three seconds before its timer runs out; the key now shows ready, and sends a press, from the last three seconds.
+- **Keys turn ready a second early.** A key counts down to 1, then shows ready and sends a press for the last second of the game's timer, rather than the last 0.3 s.
 - **Menus longer than 13 rows** are read whole.
 - **The ship shows the signal icon.** Off the mission HUD the stratagem keys show the signal icon again, and they show their plain icons as soon as the mission HUD appears, without waiting for the menu.
 - **A call-in stays grey until its cooldown starts**, then counts down.
@@ -23,7 +23,7 @@ What changed in each version of the plugin, newest first. The versions follow [s
 - **Keys seconds behind the game.** Every scan sent every key a new picture and title; Stream Deck fell up to 20 seconds behind, so a key could stay grey after the game showed it ready.
 - **Barrage cooldowns missed.** A status line hidden by fire for a moment stopped the cooldown from being confirmed, and the countdown of an icon that stays covered, like a barrage's, jumped around.
 - **A cooldown flipping back to active**, and a misread stratagem taking a slot whose icon was covered.
-- **Presses lost with the menu already open** in toggle mode: the menu key closed it before the arrows.
+- **Presses lost with the menu already open** in toggle mode: the menu key closed it before the arrows. The plugin now closes it and opens it afresh before typing the code.
 - **The signal icon racing** after the plugin stalled for a moment.
 
 ## [0.5.6] - 2026-11-05
