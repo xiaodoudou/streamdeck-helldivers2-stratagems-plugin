@@ -6,7 +6,9 @@ What changed in each version of the plugin, newest first. The versions follow [s
 
 ### Added
 
-- **Any HUD Scale and HUD Curve.** The plugin reads the game's HUD settings and follows them: HUD Scale from 0.75 to 1.25 and every HUD Curve, with a curved HUD straightened before it is read. Before, any HUD but the default left the keys on the signal icon, and every press was refused as unavailable. Without the game's settings file, a flat HUD's scale is found on screen; the *Icon scale* and the new *HUD curve* setting can still set them by hand.
+- **Any HUD Scale and HUD Curve.** The plugin reads the game's HUD settings and follows them: HUD Scale from 0.75 to 1.25 and every HUD Curve, with a curved HUD straightened before it is read. Before, any HUD but the default left the keys on the signal icon, and every press was refused as unavailable. Without the game's settings file, a flat HUD's scale is found on screen. The Scan key's panel shows the values read, greyed out, with the game's resolution; uncheck *Read settings from the game* to set them by hand. *Icon scale* is now *HUD scale*, in the game's own units.
+- **Key bindings read from the game.** The stratagem menu key, hold or tap, the four arrows and the throw are taken from the game's own key bindings, so they no longer need setting on the Scan key. Uncheck *Read settings from the game* to set them by hand.
+- **No cooldown lock.** A setting, off by default: a stratagem key types its code even while the plugin shows the stratagem cooling down or unavailable, and the game decides. Nothing is thrown after such a code, and Stratagem Setup keys keep skipping what isn't ready.
 - **Seconds left on cooling keys.** A key cooling down shows the seconds left in large outlined digits, from the game's own timer when it is on screen. *Show seconds left* on the Scan key turns it off.
 - **A launch, a refusal and a cooldown's end on the key.** A stratagem key plays a short yellow ring when its code was typed, and pulses red inside hazard stripes when the press was refused, instead of Stream Deck's check and warning. When its cooldown ends, it flashes pale as a ring closes in.
 

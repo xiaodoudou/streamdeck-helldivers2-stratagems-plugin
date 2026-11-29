@@ -948,7 +948,16 @@ impl Plugin {
 
 /// Scans on its own thread. Sends the loadout whenever what a key would show changes (including
 /// cooldown progress drained by the clock while the menu is closed). Survives a scan that panics.
-fn scan_thread(engine: Arc<Mutex<Engine>>, cfg: Arc<Mutex<Config>>, tx: mpsc::UnboundedSender<Event>, names: Vec<String>, wake: Arc<Wake>) {
+/// `by_hand` are the settings as saved; `cfg` the ones in effect, with the game's key bindings where they are followed.
+fn scan_thread(
+    engine: Arc<Mutex<Engine>>,
+    cfg: Arc<Mutex<Config>>,
+    by_hand: Arc<Mutex<Config>>,
+    tx: mpsc::UnboundedSender<Event>,
+    names: Vec<String>,
+    wake: Arc<Wake>,
+) {
+    let (mut keys_read, mut last_keys): (Option<Instant>, Option<Option<hd_scanner::game_settings::GameKeys>>) = (None, None);
     let mut last: Loadout = Vec::new();
     let (mut last_err, mut was_state): (Option<String>, Option<GameState>) = (None, None);
     let mut last_source = (None, None);
@@ -961,6 +970,23 @@ fn scan_thread(engine: Arc<Mutex<Engine>>, cfg: Arc<Mutex<Config>>, tx: mpsc::Un
     let (mut running, mut looked): (Option<bool>, Option<Instant>) = (None, None);
     let mut card_read: Option<Instant> = None;
     loop {
+        // the key bindings can change while the game is closed too (another PC, through Steam's cloud)
+        if keys_read.is_none_or(|t| t.elapsed() >= GAME_POLL) {
+            keys_read = Some(Instant::now());
+            let mut e = engine.lock().unwrap_or_else(|p| p.into_inner());
+            e.poll_game_settings();
+            let keys = e.game_keys();
+            drop(e);
+            if last_keys.as_ref() != Some(&keys) {
+                match &keys {
+                    Some(k) => log(format!("game key bindings: {k:?}")),
+                    None => log("game key bindings: not found"),
+                }
+                let saved = by_hand.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                *cfg.lock().unwrap_or_else(|e| e.into_inner()) = saved.with_game_keys(keys.as_ref());
+                last_keys = Some(keys);
+            }
+        }
         let c = cfg.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let t = Instant::now();
         // standby while the game is not running: no capture at all, only a process check now and then
@@ -1023,7 +1049,7 @@ fn scan_thread(engine: Arc<Mutex<Engine>>, cfg: Arc<Mutex<Config>>, tx: mpsc::Un
             }
             if e.hud_scale != last_scale {
                 if let Some(s) = e.hud_scale {
-                    let used = if c.icon_scale == 1.0 { "reading at it" } else { "Icon scale is set by hand, so that one is used" };
+                    let used = if c.read_game_settings { "reading at it" } else { "the HUD scale is set by hand, so that one is used" };
                     log(format!("HUD scale found on screen: {s:.2}; {used}"));
                 }
                 last_scale = e.hud_scale;
@@ -1191,11 +1217,13 @@ async fn main() {
     let names: Vec<String> = catalog.iter().map(|s| s.name.clone()).collect();
     log(format!("loaded {} stratagems", catalog.len()));
     let cfg = Arc::new(Mutex::new(Config::default()));
+    let by_hand = Arc::new(Mutex::new(Config::default()));
     let (tx, mut rx) = mpsc::unbounded_channel::<Event>();
     let wake = Arc::new(Wake::default());
     {
         let (engine, cfg, tx, wake) = (engine.clone(), cfg.clone(), tx.clone(), wake.clone());
-        std::thread::spawn(move || scan_thread(engine, cfg, tx, names, wake));
+        let by_hand = by_hand.clone();
+        std::thread::spawn(move || scan_thread(engine, cfg, by_hand, tx, names, wake));
     }
 
     let _ = sink.send(MessageOut::GetGlobalSettings { context: uuid.clone() }).await;
@@ -1215,6 +1243,7 @@ async fn main() {
         flashes: HashMap::new(),
         cooling: Vec::new(),
     };
+    let mut panel_said = String::new(); // what the Scan key's panel was last told, to log it once
     let mut anim = tokio::time::interval(ANIM);
     // after a stall (Stream Deck slow to take pictures), ticks caught up in a burst would race the animations
     anim.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -1250,7 +1279,10 @@ async fn main() {
                         vec![]
                     }
                     Message::DidReceiveGlobalSettings { payload } => {
-                        *cfg.lock().unwrap() = Config::from_json(&payload.settings);
+                        let saved = Config::from_json(&payload.settings);
+                        let keys = engine.lock().unwrap_or_else(|p| p.into_inner()).game_keys();
+                        *by_hand.lock().unwrap() = saved.clone();
+                        *cfg.lock().unwrap() = saved.with_game_keys(keys.as_ref());
                         log(format!("settings: {:?}", cfg.lock().unwrap()));
                         let seconds = cfg.lock().unwrap().cooldown_seconds;
                         if seconds != p.seconds {
@@ -1261,11 +1293,27 @@ async fn main() {
                         }
                     }
                     // the Scan key's panel shows the game size the plugin found, next to the size setting
-                    Message::PropertyInspectorDidAppear { action, context, .. } if action == SCAN => {
-                        let e = engine.lock().unwrap_or_else(|p| p.into_inner());
+                    // also asked for every two seconds while the panel is open, to follow the game's settings
+                    Message::PropertyInspectorDidAppear { action, context, .. } | Message::SendToPlugin { action, context, .. }
+                        if action == SCAN =>
+                    {
+                        let c = cfg.lock().unwrap().clone();
+                        let mut e = engine.lock().unwrap_or_else(|p| p.into_inner());
                         let detected = if p.standby { None } else { e.measured.zip(e.source).map(|(size, source)| found_size(size, source)) };
+                        let (file, scale, curve, size) = e.hud_in_use(&c);
+                        let keys = e.game_keys().map(|k| {
+                            json!({ "menu_key": k.menu_key, "menu_mode": k.menu_mode, "up": k.up, "down": k.down, "left": k.left, "right": k.right, "throw_key": k.throw_key })
+                        });
                         drop(e);
-                        vec![MessageOut::SendToPropertyInspector { action, context, payload: json!({ "detected": detected }) }]
+                        let size = size.map(|(w, h)| format!("{w}x{h}"));
+                        let hud = json!({ "file": file, "scale": scale, "curve": curve, "size": size, "keys": keys });
+                        // asked every two seconds: said once per change
+                        let said = format!("{detected:?} {hud}");
+                        if said != panel_said {
+                            log(format!("panel told: game size {detected:?}, game settings {hud}"));
+                            panel_said = said;
+                        }
+                        vec![MessageOut::SendToPropertyInspector { action, context, payload: json!({ "detected": detected, "hud": hud }) }]
                     }
                     Message::KeyDown { action, context, .. } => {
                         record.write("press", &context, &action);
@@ -1278,7 +1326,7 @@ async fn main() {
                                     // nothing there, or the game would refuse it right now
                                     None => p.flash(&context, Flash::Denied),
                                     // a cooldown about to end lets the press through (see NEAR_READY)
-                                    Some(v) if !callable(&v, Instant::now()) => {
+                                    Some(v) if !c.no_cooldown_lock && !callable(&v, Instant::now()) => {
                                         let left = v.ready.map_or(String::new(), |r| {
                                             let secs = r.at.saturating_duration_since(Instant::now()).as_secs_f32();
                                             format!(", {secs:.1} s left by {}", if r.timed { "the timer" } else { "the fill" })
@@ -1289,14 +1337,18 @@ async fn main() {
                                     Some(v) => {
                                         let code = v.code.clone().unwrap_or_else(|| p.catalog[v.index].code.clone());
                                         let shown = if v.code.is_some() { ", as the menu shows it" } else { "" };
-                                        log(format!("calling {} ({code}{shown})", p.catalog[v.index].name));
+                                        // not ready as read, and sent anyway (no cooldown lock): the game may well refuse
+                                        // it, so nothing is thrown after it and the slot keeps its status
+                                        let sure = callable(&v, Instant::now());
+                                        let unsure = if sure { String::new() } else { format!(", while {:?}: no cooldown lock", v.status) };
+                                        log(format!("calling {} ({code}{shown}){unsure}", p.catalog[v.index].name));
                                         let (engine, wake) = (engine.clone(), wake.clone());
                                         tokio::task::spawn_blocking(move || {
                                             let open = c.menu_mode != "hold" && engine.lock().unwrap_or_else(|p| p.into_inner()).menu_showing(&c);
-                                            let result = engine::fire(&code, &c, c.auto_throw, open);
+                                            let result = engine::fire(&code, &c, c.auto_throw && sure, open);
                                             if result.is_ok() {
                                                 let mut e = engine.lock().unwrap_or_else(|p| p.into_inner());
-                                                if e.mark_called(v.index) {
+                                                if sure && e.mark_called(v.index) {
                                                     let _ = tx.send(Event::Loadout(e.loadout(), e.chosen()));
                                                 }
                                                 drop(e);

@@ -2,7 +2,7 @@
 
 # How it works
 
-The plugin is one Windows program, `hd2-plugin.exe`, written in Rust. Stream Deck starts it and talks to it over a local WebSocket. It reads the game the way a person would, by looking at the screen, and calls stratagems in the way a person would, by pressing keys. It never opens the game's process or reads its memory. The one file of the game it reads is the HUD settings file the game saves in `%APPDATA%\Arrowhead\Helldivers2`, to match the HUD's scale and curve; it never writes to it.
+The plugin is one Windows program, `hd2-plugin.exe`, written in Rust. Stream Deck starts it and talks to it over a local WebSocket. It reads the game the way a person would, by looking at the screen, and calls stratagems in the way a person would, by pressing keys. It never opens the game's process or reads its memory. The only files of the game it reads are the settings the game saves, for the HUD's scale and curve, the resolution and the key bindings, in `%APPDATA%\Arrowhead\Helldivers2` and in the game's folder of Steam's `userdata`; it never writes to them.
 
 ```mermaid
 flowchart LR
@@ -22,7 +22,7 @@ flowchart LR
 
 Every two seconds, the plugin looks for a process named `helldivers2.exe` in a snapshot of the running processes. While there is none, it stops there: nothing is captured, and the Scan key offers to start the game through Steam.
 
-When the game runs, the plugin finds its window by process ID and keeps the window's handle. A snapshot of every process costs milliseconds on a busy machine, so the game's process ID is reused for two seconds, and the desktop's windows are searched at most once a second while the game's window isn't known. Windows sometimes hides who owns the game's window, probably because of the game's anti-cheat (it reports process 0), and sometimes stops listing it at all. A known window that reports owner 0 is still the game's; without one, the plugin falls back, in order, to the window in front if it belongs to the game, the position where the window was last seen, and the whole main screen. Capturing needs a position on screen, not a handle to the window. The last fallback can only guess the game's size, so the *Game resolution* setting can set it by hand; the size found is shown on the Scan key's settings panel.
+When the game runs, the plugin finds its window by process ID and keeps the window's handle. A snapshot of every process costs milliseconds on a busy machine, so the game's process ID is reused for two seconds, and the desktop's windows are searched at most once a second while the game's window isn't known. Windows sometimes hides who owns the game's window, probably because of the game's anti-cheat (it reports process 0), and sometimes stops listing it at all. A known window that reports owner 0 is still the game's; without one, the plugin falls back, in order, to the window in front if it belongs to the game, the position where the window was last seen, and the whole main screen. Capturing needs a position on screen, not a handle to the window. The last two fallbacks can only guess the game's size, so the plugin then takes the resolution the game saved in `user_settings.config`, or the *Game resolution* set by hand; the size found is shown on the Scan key's settings panel.
 
 ## Reading the menu
 
@@ -46,7 +46,7 @@ The game's HUD Scale and HUD Curve settings change where the rows are and how th
 
 A curved HUD bends the rows towards the middle of the screen. Before reading, the plugin maps the captured strip back to a flat one (`src/curve.rs`): a homography plus a small quadratic correction, fitted on captures of every curve from 0 to 1 at HUD Scale 0.75, 1 and 1.25 and interpolated in between. The fit lands within about a pixel of the flat HUD; `tools/curve/` holds the scripts that made it.
 
-When the settings file can't be found and the HUD is flat, the plugin finds the scale on screen: it tries every size of Reinforce's icon at the menu's first place, ranked on small copies, and takes the best once two reads agree. The *Icon scale* and *HUD curve* settings, set to anything but their defaults, win over both.
+When the settings file can't be found and the HUD is flat, the plugin finds the scale on screen: it tries every size of Reinforce's icon at the menu's first place, ranked on small copies, and takes the best once two reads agree. With *Read settings from the game* unchecked, the *HUD scale* and *HUD curve* settings are used instead; they also serve when the file can't be found, the scale until one is found on screen.
 
 ## Reading the loadout screen
 
