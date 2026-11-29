@@ -69,13 +69,13 @@ With the menu closed, the HUD shows much less: Reinforce, the rows of call-ins i
 - when it read the game's timer, it counts down to that: each reading of `T-01:23` puts the end between 83 and 84 s away, and successive readings narrow it. A timer read while at least half the cooldown is left, or a cooldown watched from its start, also gives the cooldown's real length, learned for the rest of the session;
 - otherwise it counts a cooldown down itself between two readings, at the speed it measured, from the length it learned, or from the wiki's figure;
 - a cooldown is only over when the game shows the stratagem ready, or 20 s after it should have ended without being seen;
-- a cooling key shows ready, and a press on it is sent, in the last 3 s of a timer, as the game's icon clears about then; from an estimate, only in the last 1.5 s.
+- a cooling key counts down to 1, then shows ready, and a press on it is sent, in the last second of a timer; from an estimate, only in the last 1.5 s.
 
 The HUD tells the plugin whether a mission is on: Reinforce's row is always on screen in a mission, so any row read means one is. No row for three seconds means the ship or a menu (the yellow radar), and ten seconds of that empties the slots for the next mission. When a mission starts and the loadout isn't known, the plugin opens the stratagem menu once to read it.
 
 ## The Stream Deck side
 
-`src/bin/hd2-plugin.rs` connects to Stream Deck with the [streamdeck-rs](https://crates.io/crates/streamdeck-rs) crate. Scanning runs on its own thread and sends the loadout to the main loop whenever what a key would show changes; the main loop draws the keys. Stratagem keys show the same icon the matcher paints, made at startup at the key's 144x144, with the progress fill and the badge drawn over it, and the seconds left in outlined digits while cooling. A press plays a short animation on the key: a yellow ring when the code was typed, a red pulse inside a hazard-striped border when it was refused. The radar, the signal icon and the start button are small SVG pictures made on the fly.
+`src/bin/hd2-plugin.rs` connects to Stream Deck with the [streamdeck-rs](https://crates.io/crates/streamdeck-rs) crate. Scanning runs on its own thread and sends the loadout to the main loop whenever what a key would show changes; the main loop draws the keys. Stratagem keys show the same icon the matcher paints, made at startup at the key's 144x144, with the progress fill and the badge drawn over it, and the seconds left in outlined digits while cooling. A press plays a short animation on the key: a yellow ring when the code was typed, a red pulse inside a hazard-striped border when it was refused. A key whose cooldown ends flashes pale as a ring closes in. The radar, the signal icon and the start button are small SVG pictures made on the fly.
 
 Stream Deck falls behind when sent more pictures than it can take, and the keys then lag the game by seconds. So a key is only sent a picture or a title that differs from the last one it got, and of the readings queued while the main loop was busy, only the newest is drawn.
 

@@ -1055,7 +1055,7 @@ fn code_keys<'a>(code: &'a str, cfg: &'a Config) -> impl Iterator<Item = &'a str
 
 /// Enter a stratagem's code ("UDRL..."), then throw it when `throw` is set and a throw key is bound. Does not need
 /// the engine, so scanning carries on meanwhile. `open`: the menu is already open (see Engine::menu_showing), so a
-/// toggling menu key is not tapped, as that would close it.
+/// toggling menu key is tapped twice, to close it and open it afresh.
 pub fn fire(code: &str, cfg: &Config, throw: bool, open: bool) -> Result<(), String> {
     if Engine::game_focused(cfg).is_none() {
         let (pid, name) = crate::capture::foreground_owner();
@@ -1067,7 +1067,12 @@ pub fn fire(code: &str, cfg: &Config, throw: bool, open: bool) -> Result<(), Str
     if cfg.menu_mode == "hold" {
         input::down(&cfg.menu_key)?;
         sleep(Duration::from_millis(cfg.menu_open_delay_ms));
-    } else if !open {
+    } else {
+        if open {
+            // close it first: one tap alone would close it, and arrows already entered would spoil the code
+            input::tap(&cfg.menu_key, cfg.key_hold_ms)?;
+            sleep(Duration::from_millis(cfg.menu_open_delay_ms));
+        }
         input::tap(&cfg.menu_key, cfg.key_hold_ms)?;
         sleep(Duration::from_millis(cfg.menu_open_delay_ms));
     }

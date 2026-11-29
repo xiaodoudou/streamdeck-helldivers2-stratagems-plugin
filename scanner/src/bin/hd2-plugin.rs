@@ -323,11 +323,12 @@ fn icon_png<'a>(png: &'a [u8], view: &SlotView, left: Option<Left>) -> Option<Co
     Some(Cow::Owned(out))
 }
 
-/// What a slot or setup key plays after a press: the call-in typed, or refused.
+/// What a slot or setup key plays: after a press, the call-in typed or refused; and a cooldown over.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Flash {
     Launch,
     Denied,
+    Ready,
 }
 
 const FLASH_FOR: Duration = Duration::from_millis(700);
@@ -335,9 +336,11 @@ const FLASH_TICK: Duration = Duration::from_millis(50);
 const SUPER_YELLOW: [f32; 3] = [255.0, 233.0, 0.0];
 const HAZARD_BLACK: [f32; 3] = [20.0, 18.0, 12.0];
 const DENIED_RED: [f32; 3] = [220.0, 40.0, 30.0];
+const READY_GLOW: [f32; 3] = [255.0, 255.0, 238.0];
 
 /// The PNG data URL `url` with frame `t` (0 to 1) of `flash` over it: a launch glows yellow, then a ring spreads
-/// from the middle out to the edges; a refusal pulses red twice inside a hazard-striped border. None for an SVG.
+/// from the middle out to the edges; a refusal pulses red twice inside a hazard-striped border; a cooldown over
+/// glows pale while a ring closes in from the edges. None for an SVG.
 fn flash_png(url: &str, flash: Flash, t: f32) -> Option<String> {
     let png = B64.decode(url.strip_prefix("data:image/png;base64,")?).ok()?;
     let mut reader = png::Decoder::new(std::io::Cursor::new(&png)).read_info().ok()?;
@@ -360,6 +363,11 @@ fn flash_png(url: &str, flash: Flash, t: f32) -> Option<String> {
                     let glow = (1.0 - t / 0.35).max(0.0) * 0.55;
                     let ring = (1.0 - (d - t * half).abs() / (half * 0.14)).max(0.0) * (1.0 - t);
                     (SUPER_YELLOW, glow.max(ring))
+                }
+                Flash::Ready => {
+                    let glow = (1.0 - t / 0.45).max(0.0) * 0.6;
+                    let ring = (1.0 - (d - (1.0 - t) * half).abs() / (half * 0.14)).max(0.0) * (1.0 - t * 0.5);
+                    if ring > glow { (SUPER_YELLOW, ring) } else { (READY_GLOW, glow) }
                 }
                 Flash::Denied => {
                     let pulse = ((t * 2.0).fract() * std::f32::consts::PI).sin();
@@ -521,12 +529,46 @@ const LEFT_OUTLINE: f32 = 0.035; // the dark outline around them, as a share of 
 const OUTLINE: [f32; 3] = [20.0, 19.0, 14.0];
 
 /// The seconds a cooldown has left, large in the middle of the icon in the badge's digits, cream with a dark outline.
+/// The ink of `n` centred in a `w` x `h` box, put together from single digits: glyphs::render keeps each digit it
+/// drew, so a countdown costs ten slow drawings in all, not one a second (0.1 s each, on the thread that takes presses).
+fn number_ink(n: u32, w: usize, h: usize) -> Vec<f32> {
+    use hd_scanner::glyphs::{BOX, render};
+    let digits = n.to_string();
+    let cell = (h as f32 * BOX.0 / BOX.1).round() as usize;
+    let gap = (h as f32 * 1.6 / BOX.1).round() as usize;
+    let total = digits.len() * cell + (digits.len() - 1) * gap;
+    let x0 = (w as isize - total as isize) / 2;
+    let mut out = vec![0.0f32; w * h];
+    for (k, d) in digits.chars().enumerate() {
+        let ink = render(&d.to_string(), cell, h);
+        let at = x0 + (k * (cell + gap)) as isize;
+        for y in 0..h {
+            for x in 0..cell {
+                let to = at + x as isize;
+                if (0..w as isize).contains(&to) {
+                    out[y * w + to as usize] = ink[y * cell + x];
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Draws every digit once, off the main thread, so the first countdown doesn't wait for them.
+fn warm_digits() {
+    let dh = (ICON_SIZE as f32 * LEFT_HEIGHT).round() as usize;
+    let r = ((ICON_SIZE as f32 * LEFT_OUTLINE).round() as usize).max(1);
+    for n in 0..10 {
+        number_ink(n, ICON_SIZE.saturating_sub(4 * r), dh);
+    }
+}
+
 fn draw_left(px: &mut [u8], w: usize, h: usize, (secs, _): Left) {
     let r = ((h as f32 * LEFT_OUTLINE).round() as usize).max(1);
     let dh = (h as f32 * LEFT_HEIGHT).round() as usize;
     let dw = w.saturating_sub(4 * r);
     let (dx, dy) = ((w - dw) / 2, (h - dh) / 2);
-    let ink = hd_scanner::glyphs::render(&secs.to_string(), dw, dh);
+    let ink = number_ink(secs, dw, dh);
     let at = |x: isize, y: isize| -> f32 {
         let (x, y) = (x - dx as isize, y - dy as isize);
         if x < 0 || y < 0 || x >= dw as isize || y >= dh as isize { 0.0 } else { ink[y as usize * dw + x as usize] }
@@ -611,6 +653,7 @@ struct Plugin {
     standby: bool,                              // the game is not running
     seconds: bool,                              // cooling keys show the seconds left (Config::cooldown_seconds)
     flashes: HashMap<String, (Flash, Instant)>, // keys playing a launch or a refusal, since when (see flash_png)
+    cooling: Vec<String>,                       // slot keys that showed a cooldown at the last tick
 }
 
 const ANIM: Duration = Duration::from_millis(200);
@@ -622,8 +665,8 @@ const MENU_SETTLE: Duration = Duration::from_secs(2); // after the HUD appears, 
 // the end is known, and only TIMER_SLACK of it is given away.
 const NEAR_READY: Duration = Duration::from_millis(1500);
 const TIMER_SLACK: Duration = Duration::from_millis(300);
-// The game's icon clears 2 to 3 s before its timer runs out: the key shows ready, and lets presses through, by then.
-const READY_EARLY: Duration = Duration::from_secs(3);
+// A timed key counts down to 1, then shows ready and lets presses through for the timer's last second.
+const READY_EARLY: Duration = Duration::from_secs(1);
 // at mission start, the menu is tried every MENU_RETRY until it opens, MENU_TRIES times at most (about 20 s)
 const MENU_RETRY: Duration = Duration::from_secs(2);
 const MENU_TRIES: u32 = 10;
@@ -756,7 +799,19 @@ impl Plugin {
             self.flashes.remove(context);
         }
         let context = context.to_string();
-        vec![if flash == Flash::Launch { MessageOut::ShowOk { context } } else { MessageOut::ShowAlert { context } }]
+        match flash {
+            Flash::Launch => vec![MessageOut::ShowOk { context }],
+            Flash::Denied => vec![MessageOut::ShowAlert { context }],
+            Flash::Ready => vec![],
+        }
+    }
+
+    /// The slot keys whose cooldown ended since the last call: their keys show ready now, having shown a cooldown.
+    fn cooled(&mut self) -> Vec<String> {
+        let shows = |p: &Plugin, k: &Key, st: Status| k.action == SLOT && p.view(k.slot).is_some_and(|v| v.status == st);
+        let cooling: Vec<String> = self.keys.iter().filter(|(_, k)| shows(self, k, Status::Cooldown)).map(|(c, _)| c.clone()).collect();
+        let was = std::mem::replace(&mut self.cooling, cooling);
+        was.into_iter().filter(|c| self.keys.get(c).is_some_and(|k| shows(self, k, Status::Ready))).collect()
     }
 
     /// `image` with the frame of the flash `context` is playing, if any.
@@ -1144,6 +1199,7 @@ async fn main() {
     }
 
     let _ = sink.send(MessageOut::GetGlobalSettings { context: uuid.clone() }).await;
+    std::thread::spawn(warm_digits);
     let mut record = KeyRecord::open(&dir);
     let mut p = Plugin {
         keys: HashMap::new(),
@@ -1157,6 +1213,7 @@ async fn main() {
         standby: false,
         seconds: true,
         flashes: HashMap::new(),
+        cooling: Vec::new(),
     };
     let mut anim = tokio::time::interval(ANIM);
     // after a stall (Stream Deck slow to take pictures), ticks caught up in a burst would race the animations
@@ -1408,6 +1465,9 @@ async fn main() {
                     let counting: Vec<String> = p.keys.iter().filter(|(_, k)| p.counts_down(k)).map(|(c, _)| c.clone()).collect();
                     out.extend(counting.iter().flat_map(|c| p.paint(c)));
                 }
+                for c in p.cooled() {
+                    out.extend(p.flash(&c, Flash::Ready));
+                }
                 out
             }
         };
@@ -1469,6 +1529,7 @@ mod tests {
             standby: false,
             seconds: true,
             flashes: HashMap::new(),
+            cooling: Vec::new(),
         }
     }
 
@@ -1545,7 +1606,7 @@ mod tests {
     #[test]
     fn a_flash_draws_over_the_icon_and_ends() {
         let url = data_url("image/png", &icon());
-        for flash in [Flash::Launch, Flash::Denied] {
+        for flash in [Flash::Launch, Flash::Denied, Flash::Ready] {
             let mid = flash_png(&url, flash, 0.25).expect("drawn");
             let (w, h, px) = decode(&B64.decode(mid.strip_prefix("data:image/png;base64,").unwrap()).unwrap());
             assert_eq!((w, h), (144, 144), "{flash:?}");
@@ -1559,6 +1620,24 @@ mod tests {
         assert!(matches!(p.flash("scan", Flash::Launch)[..], [MessageOut::ShowOk { .. }]), "Stream Deck's check on other keys");
         p.flashes.insert("k".into(), (Flash::Launch, Instant::now() - FLASH_FOR));
         assert_eq!(p.flashed("k", "x".into()), "x", "over");
+        assert!(p.flash("scan", Flash::Ready).is_empty(), "nothing of Stream Deck's for a cooldown over");
+    }
+
+    #[test]
+    fn a_key_whose_cooldown_ends_is_told_once() {
+        let mut p = plugin(vec![Some(sv(0, Status::Cooldown, 0.5, None)), Some(sv(0, Status::Ready, 0.0, None))]);
+        p.state = GameState::Mission;
+        p.register(SLOT, "a", &json!({ "slot": 1 }));
+        p.register(SLOT, "b", &json!({ "slot": 2 }));
+        assert!(p.cooled().is_empty(), "still cooling");
+        p.loadout[0] = Some(sv(0, Status::Ready, 0.0, None));
+        assert_eq!(p.cooled(), ["a"], "the one that was cooling, not the one ready all along");
+        assert!(p.cooled().is_empty(), "once");
+        // called in again, then the ship: a key that stops showing a cooldown without showing ready says nothing
+        p.loadout[0] = Some(sv(0, Status::Cooldown, 0.5, None));
+        p.cooled();
+        p.state = GameState::Lobby;
+        assert!(p.cooled().is_empty());
     }
 
     #[test]
@@ -1940,6 +2019,22 @@ mod tests {
     }
 
     #[test]
+    fn a_number_is_put_together_from_its_digits_centred() {
+        let (w, h) = (124, 60);
+        let cols = |n: u32| -> Vec<usize> {
+            let ink = number_ink(n, w, h);
+            (0..w).filter(|&x| (0..h).any(|y| ink[y * w + x] > 0.5)).collect()
+        };
+        for n in [7, 42, 215] {
+            let c = cols(n);
+            let (lo, hi) = (c[0], c[c.len() - 1]);
+            assert!((lo as isize - (w - 1 - hi) as isize).abs() <= 4, "{n}: ink from {lo} to {hi} of {w}");
+        }
+        assert!(cols(42).len() > cols(7).len() && cols(215).len() > cols(42).len(), "more digits, more ink");
+        assert_eq!(number_ink(88, w, h), number_ink(88, w, h));
+    }
+
+    #[test]
     fn a_cooling_key_counts_its_seconds_down_unless_turned_off() {
         let now = Instant::now();
         let cooling = |ms: u64, timed: bool| SlotView {
@@ -2082,6 +2177,7 @@ mod tests {
             standby: true,
             seconds: true,
             flashes: HashMap::new(),
+            cooling: Vec::new(),
         };
         p.register(SCAN, "scan", &json!({}));
         p.register(CLEAR, "clear", &json!({}));
@@ -2192,6 +2288,7 @@ mod tests {
             standby: false,
             seconds: true,
             flashes: HashMap::new(),
+            cooling: Vec::new(),
         };
         p.register(SCAN, "scan", &json!({}));
         p.register(CLEAR, "clear", &json!({}));

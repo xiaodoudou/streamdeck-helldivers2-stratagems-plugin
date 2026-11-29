@@ -110,6 +110,24 @@ fn inked(strokes: &[Stroke], p: (f32, f32)) -> bool {
 /// The ink of `number` laid out in a `w` x `h` pixel box, digits side by side as tall as the box, each pixel's share
 /// of ink found by sampling it 4x4 times: 0 (none) to 1 (full), row by row.
 pub fn render(number: &str, w: usize, h: usize) -> Vec<f32> {
+    // sampling every stroke takes about 0.1 s for a key-sized number, and a countdown redraws one every second
+    type Drawn = std::sync::Mutex<std::collections::HashMap<(String, usize, usize), Vec<f32>>>;
+    static DRAWN: std::sync::OnceLock<Drawn> = std::sync::OnceLock::new();
+    let drawn = DRAWN.get_or_init(Default::default);
+    let key = (number.to_string(), w, h);
+    if let Some(ink) = drawn.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+        return ink.clone();
+    }
+    let ink = render_strokes(number, w, h);
+    let mut map = drawn.lock().unwrap_or_else(|e| e.into_inner());
+    if map.len() >= 512 {
+        map.clear();
+    }
+    map.insert(key, ink.clone());
+    ink
+}
+
+fn render_strokes(number: &str, w: usize, h: usize) -> Vec<f32> {
     let digits: Vec<u8> = number.bytes().filter(u8::is_ascii_digit).map(|b| b - b'0').collect();
     let mut out = vec![0.0f32; w * h];
     if digits.is_empty() || w == 0 || h == 0 {
