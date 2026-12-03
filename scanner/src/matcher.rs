@@ -23,6 +23,9 @@ const MENU_END_GAP: usize = 2; // empty slots in a row past MAX_ROWS that end th
 const ROW_MIN: f32 = 0.55; // whole-icon score: real rows, dimmed included, >= 0.69; empty spots <= 0.40
 const ROW_MIN_ISOLATED: f32 = 0.80; // rows after an empty slot are never dimmed (seen >= 0.93)
 const ROW_KEEP: f32 = 0.60; // a slot still showing last scan's stratagem skips the ranking
+// Another icon fitting a remembered slot this much better takes it. On captures no other icon beats the right one
+// by more than 0.00, even fully covered; a clean icon leads its nearest lookalike by 0.05, most by 0.2 and more.
+const KEEP_LEAD: f32 = 0.05;
 const ROW_LOW: usize = 24; // side of the cheap ranking pass
 const ROW_LOW_MIN: f32 = 0.45; // cheap-pass score below which a slot is empty (real >= 0.56, empty <= 0.47)
 const ROW_TOP: usize = 5; // candidates scored at full size
@@ -573,6 +576,33 @@ impl Matcher {
         (best >= CARD_MIN).then_some((t, best >= ROW_SURE || best - second >= ROW_MARGIN))
     }
 
+    /// Whether another stratagem's icon fits the row clearly better than `t`, the one its slot remembers, scoring `own`
+    /// where it was matched. Stratagems of a family share the frame and much of the glyph, so when the menu moves
+    /// along, the one a slot remembers still scores ROW_KEEP on the icon that was listed next to it.
+    fn another_fits_better(&self, win: &Img, t: usize, own: f32, dx: usize, dy: usize) -> bool {
+        let sized = self.sized.as_ref().expect("prepared");
+        let size = sized.size;
+        if dx + size > win.w || dy + size > win.h {
+            return false;
+        }
+        // the row's pixels in the templates' order, gathered once for them all
+        let at = |p: usize| ((p / size + dy) * win.w + p % size + dx) * 3;
+        let px: Vec<f32> = sized.whole_idx.iter().flat_map(|&p| [win.px[at(p)], win.px[at(p) + 1], win.px[at(p) + 2]]).collect();
+        let (mut sum, mut sumsq) = ([0.0f32; 3], 0.0f32);
+        for p in px.as_chunks::<3>().0 {
+            for c in 0..3 {
+                sum[c] += p[c];
+                sumsq += p[c] * p[c];
+            }
+        }
+        let n = sized.whole_idx.len() as f32;
+        let fits = |u: usize| {
+            let w = &sized.whole[u];
+            w.norm >= 1e-3 && corr_raw(sum, sumsq, n, dot(&px, &w.v) / w.norm) >= own + KEEP_LEAD
+        };
+        (0..sized.whole.len()).any(|u| u != t && !self.lookalikes[t].contains(&u) && fits(u))
+    }
+
     /// (template, whole-icon score, sure, dx, dy). The whole icon decides whether an icon is there at all,
     /// the glyph alone which one it is.
     fn classify(&mut self, win: &Img, k: usize) -> Option<(usize, f32, bool, usize, usize)> {
@@ -580,7 +610,7 @@ impl Matcher {
         let size = sized.size;
         if let Some(&(t, dx, dy)) = self.last.get(&k) {
             let sc = score_at(win, &sized.whole[t], &sized.whole_idx, size, dx, dy);
-            if sc >= ROW_KEEP {
+            if sc >= ROW_KEEP && !self.another_fits_better(win, t, sc, dx, dy) {
                 return Some((t, sc, true, dx, dy));
             }
         }
@@ -1162,6 +1192,71 @@ mod tests {
         }
         draw_row(&m, &mut short, (x0, y0), 16, picked[15], "");
         assert_eq!(names(read(&mut m, &short, (x0, y0))), want[..14]);
+    }
+
+    #[test]
+    fn a_slot_gives_up_its_stratagem_when_its_neighbour_moves_in() {
+        // stratagems of a family share the frame and much of the glyph: the one a slot remembers scores ROW_KEEP on
+        // the next one's icon, and a menu that moved along was read as if it had not
+        let loadouts = [
+            ["Orbital Laser", "Orbital Railcannon Strike", "Orbital Precision Strike", "Orbital Gatling Barrage"],
+            ["A/MG-43 Machine Gun Sentry", "A/G-16 Gatling Sentry", "A/M-12 Mortar Sentry", "A/AC-8 Autocannon Sentry"],
+        ];
+        for names in loadouts {
+            let mut m = matcher();
+            let fixed = [idx(&m, "Reinforce"), idx(&m, "SoS Beacon"), idx(&m, "Resupply")];
+            let load: Vec<usize> = names.iter().map(|n| idx(&m, n)).collect();
+            let before: Vec<usize> = fixed.iter().chain(&load).copied().collect();
+            let after: Vec<usize> = fixed.iter().chain(&[idx(&m, "NUX-223 Hellbomb")]).chain(&load).copied().collect();
+            // the Hellbomb comes into the open menu after Resupply, then leaves it
+            for menu in [&before, &after, &before] {
+                let (mut col, origin) = blank_column();
+                for (k, &i) in menu.iter().enumerate() {
+                    draw_row(&m, &mut col, origin, k, i, &m.catalog[i].code.clone());
+                }
+                let read: Vec<usize> = m.read_rows(&col, 1440, origin, 1.0).iter().map(|r| r.index).collect();
+                assert_eq!(&read, menu, "{names:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_remembered_row_keeps_its_stratagem_on_real_frames() {
+        // under the game's overlay the right icon barely leads its lookalikes (a covered Orbital Laser scores as an
+        // Orbital Walking Barrage does): none may take its slot
+        let frames = [
+            "menu_open",
+            "menu_unavailable",
+            "menu_activating",
+            "closed_ready_row",
+            "menu_closed",
+            "capture_2560x1440_081813",
+            "capture_2560x1440_082327",
+            "super_destroyer_unavailable",
+        ];
+        let (x0, y0, _, _) = column_box(2560, 1440, 1.0);
+        for name in frames {
+            let col =
+                Img::load_png(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(format!("{name}.png"))).expect("fixture");
+            let mut m = matcher();
+            let first = read(&mut m, &col, (x0, y0));
+            let (size, pad) = (57usize, 3isize);
+            let sized = m.sized.as_ref().expect("prepared");
+            let mut remembered = 0;
+            for &(k, ref stratagem, _, _) in &first {
+                let Some(&(t, dx, dy)) = m.last.get(&k) else { continue };
+                let (x, y) = (REF_X.round() as isize - x0 as isize, (ROW0_Y + ROW_PITCH * k as f64).round() as isize - y0 as isize);
+                let win = col.crop(x - pad, y - pad, size + 2 * pad as usize, size + 2 * pad as usize);
+                let own = score_at(&win, &sized.whole[t], &sized.whole_idx, size, dx, dy);
+                assert!(
+                    own >= ROW_KEEP && !m.another_fits_better(&win, t, own, dx, dy),
+                    "{name}: {stratagem} in slot {k} would be read afresh"
+                );
+                remembered += 1;
+            }
+            assert!(remembered > 0, "{name}: no row remembered");
+            assert_eq!(read(&mut m, &col, (x0, y0)), first, "{name}: read again");
+        }
     }
 
     #[test]

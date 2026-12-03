@@ -40,6 +40,8 @@ The rows of the menu sit at fixed places. At 2560x1440 the first icon's top is a
 
 A few stratagems share one icon, such as SSSD Delivery and Upload Data. For those, the matcher reads the arrow code on the row and picks the stratagem whose code it is.
 
+A slot that still shows the stratagem matched there on the last scan skips the ranking, which keeps a row steady while the game's overlay covers its icon. It gives that stratagem up when another icon fits the row clearly better: stratagems of a family share the frame and much of the glyph, so when the menu moves along, the one a slot remembers would otherwise pass for the one that was listed next to it.
+
 ### HUD scale and curve
 
 The game's HUD Scale and HUD Curve settings change where the rows are and how they look. Every two seconds the plugin reads `hud_scale` and `hud_curve` from the newest `saves\*_user_settings.config` in `%APPDATA%\Arrowhead\Helldivers2`. The icons are scaled by HUD Scale divided by 0.9, the game's scale at which the sizes above were measured.
