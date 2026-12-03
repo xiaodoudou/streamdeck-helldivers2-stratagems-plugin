@@ -4,6 +4,10 @@ What changed in each version of the plugin, newest first. The versions follow [s
 
 ## [Unreleased]
 
+### Fixed
+
+- **A stratagem read as its neighbour.** When the menu moved while its rows were on screen, a slot could keep the stratagem that used to sit there, because stratagems of a family look alike.
+
 ## [0.6.0] - 2026-11-29
 
 ### Added
