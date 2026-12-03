@@ -15,7 +15,7 @@ use crate::game_settings::{GameHud, GameKeys, Watcher};
 use crate::img::Img;
 use crate::input;
 pub use crate::matcher::Badge;
-use crate::matcher::{Matcher, Row, card_box, hud_scale_box, menu_box};
+use crate::matcher::{Kind, Matcher, Row, card_box, hud_scale_box, menu_box};
 pub use crate::status::Status;
 
 const UNSURE_FACTOR: u32 = 3; // a lookalike-close reading must top its slot this many times longer
@@ -743,48 +743,160 @@ impl Engine {
     /// Fill a slot. A different stratagem replaces the current one with a better reading, or when it
     /// keeps reading surely for TAKEOVER_SCANS in a row: objective stratagems change in place during a
     /// mission (SSSD Delivery becomes Upload Data). An unsure reading never replaces a sure one.
-    /// Returns whether the loadout changed.
-    fn set_slot(&mut self, r: &Row) -> bool {
+    ///
+    /// A stratagem known in another slot replaces nothing: the menu moved along, and the slots with it (see
+    /// move_along). So it did when one the game gives shows where one of the player's sat (see make_room). Either
+    /// takes a sure reading that lasts, or a `settled` one (see menu_read): a better score is not enough to move
+    /// slots read surely. Returns whether the loadout changed.
+    fn set_slot(&mut self, r: &Row, settled: bool) -> bool {
+        if let Some(cur) = self.slots.get_mut(&r.slot).filter(|cur| cur.index == r.index) {
+            cur.score = cur.score.max(r.score);
+            cur.sure |= r.sure;
+            cur.challenger = None;
+            cur.prefilled = false;
+            return false;
+        }
+        let held = self.slots.iter().find(|(_, s)| s.index == r.index).map(|(&k, _)| k);
+        let comes_in = held.is_none() && self.given(r.index) && self.slots.get(&r.slot).is_some_and(|cur| !self.given(cur.index));
         if let Some(cur) = self.slots.get_mut(&r.slot) {
-            if cur.index == r.index {
-                cur.score = cur.score.max(r.score);
-                cur.sure |= r.sure;
-                cur.challenger = None;
-                cur.prefilled = false;
-                return false;
-            }
             let streak = match cur.challenger {
                 Some((i, n)) if i == r.index => n + 1,
                 _ => 1,
             };
             cur.challenger = Some((r.index, streak));
-            let takes_over = r.sure && streak >= TAKEOVER_SCANS;
-            if (cur.sure, cur.score) >= (r.sure, r.score) && !takes_over {
+            let lasts = r.sure && (settled || streak >= TAKEOVER_SCANS);
+            let better = (cur.sure, cur.score) < (r.sure, r.score);
+            let moves = held.is_some() || comes_in;
+            if !lasts && !(better && !(moves && cur.sure)) {
                 return false;
             }
         }
-        let cooldown_s = self.cooldown_s(r.index);
-        self.slots.retain(|_, s| s.index != r.index);
-        self.slots.insert(r.slot, Slot::new(r, cooldown_s));
+        match held {
+            Some(from) => {
+                self.move_along(from, r.slot);
+                if let Some(s) = self.slots.get_mut(&r.slot) {
+                    s.score = s.score.max(r.score);
+                    s.sure |= r.sure;
+                    s.prefilled = false;
+                }
+            }
+            None => {
+                if comes_in {
+                    self.make_room(r.slot);
+                }
+                let cooldown_s = self.cooldown_s(r.index);
+                self.slots.insert(r.slot, Slot::new(r, cooldown_s));
+            }
+        }
         true
     }
 
+    /// Whether the game gives this stratagem (Reinforce, a mission's Hellbomb) rather than the player bringing it.
+    /// The game lists its own first, and only those come into the menu or leave it during a mission.
+    fn given(&self, index: usize) -> bool {
+        self.matcher.catalog[index].kind == Kind::Mission
+    }
+
+    /// The first slot of the run of the player's stratagems that ends just above `slot`: a stratagem coming into
+    /// the menu pushes that whole run down, as the game lists its own before the player's.
+    fn run_start(&self, slot: usize) -> usize {
+        let mut first = slot;
+        while first > 0 && self.slots.get(&(first - 1)).is_some_and(|s| !self.given(s.index)) {
+            first -= 1;
+        }
+        first
+    }
+
+    /// Move every slot from `first` on `by` slots down, each with what it has been showing.
+    fn push_down(&mut self, first: usize, by: usize) {
+        for (k, mut s) in self.slots.split_off(&first) {
+            s.challenger = None;
+            self.slots.insert(k + by, s);
+        }
+        self.pending.clear();
+        self.matcher.reset(); // its per-slot memory of where each icon sat no longer holds
+    }
+
+    /// The stratagem of slot `from` shows at slot `to`: the menu moved along, and every slot keeps what it has been
+    /// showing (its cooldown, timer and badge). Further down, a stratagem came in above it: the player's stratagems
+    /// listed just before it moved with it, and so did everything after; the slots left behind are not known yet.
+    /// Further up, as many rows left the menu above it (see gone_above).
+    fn move_along(&mut self, from: usize, to: usize) {
+        if to > from {
+            let first = self.run_start(from);
+            self.push_down(first, to - from);
+            return;
+        }
+        let gone = self.gone_above(from, from - to);
+        for (k, mut s) in std::mem::take(&mut self.slots) {
+            if !gone.contains(&k) {
+                s.challenger = None;
+                self.slots.insert(k - gone.iter().filter(|&&g| g < k).count(), s);
+            }
+        }
+        self.pending.clear();
+        self.matcher.reset();
+    }
+
+    /// Which `n` slots above `from` left the menu when the rows from there on moved up: slots nothing is known of and
+    /// the stratagems a mission gives first, then a used SOS Beacon, then the player's own; the nearest first.
+    /// Reinforce and Resupply stay for the whole mission.
+    fn gone_above(&self, from: usize, n: usize) -> Vec<usize> {
+        let rank = |k: usize| match self.slots.get(&k) {
+            None => 0,
+            Some(s) => match self.matcher.catalog[s.index].name.as_str() {
+                "Reinforce" | "Resupply" => 3,
+                "SoS Beacon" => 1,
+                _ if self.given(s.index) => 0,
+                _ => 2,
+            },
+        };
+        let mut above: Vec<usize> = (0..from).collect();
+        above.sort_by_key(|&k| (rank(k), from - k));
+        above.truncate(n);
+        above
+    }
+
+    /// One of the game's stratagems shows at slot `at`, where one of the player's sat: it came into the menu above
+    /// the player's, which all moved down to leave it the slot.
+    fn make_room(&mut self, at: usize) {
+        let first = self.run_start(at);
+        self.push_down(first, at - first + 1);
+    }
+
     /// Through the game's overlay one icon can pass for another (a Precision Strike called in read as SEAF Artillery): an
-    /// overlaid row naming a stratagem no slot holds is read as its slot's own.
+    /// overlaid row naming a stratagem no slot holds is read as its slot's own. So is one naming a stratagem another
+    /// slot holds, when the slot's own is on its way and that one is not: of the two, the one called in is the one
+    /// under the overlay. Not a row showing its arrows, which is in the clear even when it reads as covered (dimmed, it
+    /// does). And not when the slot's own stratagem is read elsewhere in the same scan: the menu moved along, and the
+    /// row is the newcomer it says it is.
     fn keep_overlaid(&self, rows: &[Row]) -> Vec<Row> {
         rows.iter()
             .map(|r| {
+                let covered = r.fill_top > OVERLAID_FILL || r.fill_bottom > OVERLAID_FILL;
                 let overlaid = matches!(r.status, Status::Active | Status::Cooldown | Status::Unavailable)
-                    || r.fill_top > OVERLAID_FILL
-                    || r.fill_bottom > OVERLAID_FILL;
+                    || (r.status == Status::Unknown && r.code.is_none() && covered);
+                let named = self.slots.values().find(|s| s.index == r.index);
                 match self.slots.get(&r.slot) {
-                    Some(cur) if overlaid && cur.index != r.index && !cur.prefilled && self.slots.values().all(|s| s.index != r.index) => {
-                        Row { index: cur.index, sure: cur.sure, ..r.clone() }
+                    Some(cur)
+                        if overlaid
+                            && cur.index != r.index
+                            && !cur.prefilled
+                            && named.is_none_or(|n| cur.status == Status::Active && n.status != Status::Active)
+                            && rows.iter().all(|o| o.index != cur.index) =>
+                    {
+                        Row { index: cur.index, sure: cur.sure, code: None, ..r.clone() }
                     }
                     _ => r.clone(),
                 }
             })
             .collect()
+    }
+
+    /// The rows of one reading that may fill slots: not those naming a stratagem the reading shows twice, as the menu
+    /// lists each once and one of the two is a misread.
+    fn once(rows: &[Row]) -> impl Iterator<Item = &Row> {
+        rows.iter().filter(|r| rows.iter().filter(|o| o.index == r.index).count() == 1)
     }
 
     /// Whether the stratagem menu is open on screen now, as the player may have left it open. Read twice, as a
@@ -798,11 +910,13 @@ impl Engine {
     }
 
     /// The rows' layout as (slot, stratagem) when they are the open menu: every slot from the first on, at least
-    /// MENU_OPEN_ROWS of them, each read surely, starting with Reinforce, which every mission lists first.
+    /// MENU_OPEN_ROWS of them, each read surely and no stratagem twice, starting with Reinforce, which every mission
+    /// lists first.
     fn open_menu(&self, rows: &[Row]) -> Option<Vec<(usize, usize)>> {
         let whole = rows.len() >= MENU_OPEN_ROWS && rows.iter().enumerate().all(|(k, r)| r.slot == k && r.sure);
         let reinforce = rows.first().is_some_and(|r| self.matcher.catalog[r.index].name == "Reinforce");
-        (whole && reinforce).then(|| rows.iter().map(|r| (r.slot, r.index)).collect())
+        let once = rows.iter().enumerate().all(|(k, r)| rows[..k].iter().all(|o| o.index != r.index));
+        (whole && reinforce && once).then(|| rows.iter().map(|r| (r.slot, r.index)).collect())
     }
 
     /// Lay the slots out as the open menu shows them (`rows`, see open_menu): each stratagem goes to its slot with
@@ -886,9 +1000,16 @@ impl Engine {
                     s.badge = r.badge.clone();
                     changed = true;
                 }
-                if let Some(read) = &r.code {
+                if let Some(read) = r.code.as_ref().filter(|_| r.sure) {
                     let codes: Vec<&str> = self.matcher.catalog[s.index].codes().collect();
-                    changed |= s.note_code(read, &codes);
+                    // no code starts another in the game: a read that goes with another stratagem's code and not
+                    // with this one's was read off the wrong row, and this key never types it
+                    let fits = |c: &str| c.starts_with(read.as_str()) || read.starts_with(c);
+                    let others = self.matcher.catalog.iter().enumerate().filter(|(i, _)| *i != s.index);
+                    let foreign = !codes.iter().any(|c| fits(c)) && others.flat_map(|(_, o)| o.codes()).any(fits);
+                    if !foreign {
+                        changed |= s.note_code(read, &codes);
+                    }
                 }
             }
         }
@@ -948,14 +1069,14 @@ impl Engine {
             }
             None => self.layout = None,
         }
-        let seen: HashMap<(usize, usize), &Row> = rows.iter().map(|r| ((r.slot, r.index), r)).collect();
+        let seen: HashMap<(usize, usize), &Row> = Self::once(rows).map(|r| ((r.slot, r.index), r)).collect();
         self.pending.retain(|k, _| seen.contains_key(k));
         for (key, r) in &seen {
             let n = self.pending.entry(*key).or_default();
             *n += 1;
             let need = cfg.confirm_scans * if r.sure { 1 } else { UNSURE_FACTOR };
             if *n >= need {
-                changed |= self.set_slot(r);
+                changed |= self.set_slot(r, false);
             }
         }
         changed |= self.note_statuses(rows, cfg.confirm_scans);
@@ -1064,8 +1185,9 @@ impl Engine {
     }
 
     /// Take in the readings around opening the menu: every sure row fills its slot at once and statuses count from
-    /// one reading. The open menu lists every slot, so a slot still only known from the loadout screen is not part
-    /// of this mission and goes. Returns whether the loadout changed.
+    /// one reading. A row read the same in two of them had settled on screen, and takes its slot whatever was there.
+    /// The open menu lists every slot, so a slot still only known from the loadout screen is not part of this mission
+    /// and goes. Returns whether the loadout changed.
     fn menu_read(&mut self, reads: &[Vec<Row>]) -> bool {
         let reads: Vec<Vec<Row>> = reads.iter().map(|rows| self.keep_overlaid(rows)).collect();
         let reads = &reads[..];
@@ -1073,8 +1195,12 @@ impl Engine {
         if let Some(open) = reads.iter().rev().find(|rows| self.open_menu(rows).is_some()) {
             changed |= self.relayout(open);
         }
-        for r in reads.iter().flatten().filter(|r| r.sure) {
-            changed |= self.set_slot(r);
+        for (n, rows) in reads.iter().enumerate() {
+            for r in Self::once(rows).filter(|r| r.sure) {
+                let same = |o: &Row| (o.slot, o.index) == (r.slot, r.index);
+                let settled = reads.iter().enumerate().any(|(m, other)| m != n && other.iter().any(same));
+                changed |= self.set_slot(r, settled);
+            }
         }
         for rows in reads {
             changed |= self.note_statuses(rows, 1);
@@ -1785,6 +1911,213 @@ mod tests {
     }
 
     // ---- the loadout screen ----
+
+    // ---- the menu moving along during a mission ----
+
+    const HELLBOMB: &str = "NUX-223 Hellbomb";
+    const LOADOUT: [&str; 7] =
+        ["Reinforce", "SoS Beacon", "Resupply", "Orbital Laser", "B-1 Supply Pack", "Eagle 500kg Bomb", "Orbital Precision Strike"];
+
+    /// LOADOUT once the game has added the Hellbomb, which goes after Resupply.
+    fn with_hellbomb() -> Vec<&'static str> {
+        LOADOUT[..3].iter().chain(&[HELLBOMB]).chain(&LOADOUT[3..]).copied().collect()
+    }
+
+    /// A row of the open menu showing its arrows. Dimmed, as the game draws a row it won't take a code for, it reads
+    /// as fully covered (tests/frames.rs, menu_unavailable_dimmed_row_fill).
+    fn arrows(e: &Engine, name: &str, slot: usize, dimmed: bool) -> Row {
+        let index = idx(e, name);
+        let fill = if dimmed { 1.0 } else { 0.0 };
+        Row { fill_bottom: fill, fill_top: fill, code: Some(e.matcher.catalog[index].code.clone()), ..row(index, slot, Status::Ready) }
+    }
+
+    /// The keys that would type a code that is not their stratagem's own.
+    fn wrong_codes(e: &Engine) -> Vec<String> {
+        let wrong = |v: &SlotView| {
+            let own = &e.matcher.catalog[v.index];
+            v.code.as_ref().filter(|c| !own.codes().any(|o| o == c.as_str())).map(|c| format!("{} types {c}", own.name))
+        };
+        e.loadout().iter().flatten().filter_map(wrong).collect()
+    }
+
+    #[test]
+    fn a_stratagem_coming_into_the_closed_menu_moves_the_players_along() {
+        let mut e = engine();
+        let rows = menu(&e, &LOADOUT);
+        feed_n(&mut e, &rows, 2);
+        let (reinforce, laser, pack) = (idx(&e, "Reinforce"), idx(&e, "Orbital Laser"), idx(&e, "B-1 Supply Pack"));
+        // the Supply Pack cools down, its timer read
+        feed_n(&mut e, &[row(reinforce, 0, Status::Ready), cooling(pack, 4, 0.5, Some(200))], 2);
+        // near an objective the game adds the Hellbomb after Resupply; the menu is closed, so nothing shows. The Laser
+        // is then called in from its key, and its row shows one slot further down than the plugin has it
+        assert!(e.mark_called(laser));
+        let closed =
+            [row(reinforce, 0, Status::Unknown), Row { landed: true, timer: Some(3), fill_top: 0.5, ..row(laser, 4, Status::Active) }];
+        feed_n(&mut e, &closed, TAKEOVER_SCANS as usize);
+        assert_eq!(names(&e), LOADOUT, "not on a few readings");
+        feed(&mut e, &closed);
+        let moved = [
+            "Reinforce",
+            "SoS Beacon",
+            "Resupply",
+            "-",
+            "Orbital Laser",
+            "B-1 Supply Pack",
+            "Eagle 500kg Bomb",
+            "Orbital Precision Strike",
+        ];
+        assert_eq!(names(&e), moved, "every one of the player's moved a slot down, none dropped");
+        assert_eq!(view(&e, 4).status, Status::Active, "the Laser, on its way");
+        let (secs, timed) = left(&e, 5);
+        assert!(timed && secs > 150.0, "the Supply Pack kept its cooldown: {secs} s");
+        // the Hellbomb takes the slot left for it when it shows
+        let shows = [closed[0].clone(), row(idx(&e, HELLBOMB), 3, Status::Ready)];
+        feed_n(&mut e, &shows, 2);
+        assert_eq!(names(&e), with_hellbomb());
+    }
+
+    #[test]
+    fn a_stratagem_leaving_the_closed_menu_closes_the_slots_up() {
+        let mut e = engine();
+        let rows = menu(&e, &with_hellbomb());
+        feed_n(&mut e, &rows, 2);
+        assert_eq!(names(&e), with_hellbomb());
+        // away from the objective the Hellbomb leaves the menu; the Supply Pack, called in, shows one slot up
+        let (reinforce, pack, resupply) = (idx(&e, "Reinforce"), idx(&e, "B-1 Supply Pack"), idx(&e, "Resupply"));
+        let closed = [row(reinforce, 0, Status::Unknown), Row { fill_top: 0.5, ..row(pack, 4, Status::Active) }];
+        feed_n(&mut e, &closed, 1 + TAKEOVER_SCANS as usize);
+        assert_eq!(names(&e), LOADOUT, "the Hellbomb is the one that left, not the Laser the Supply Pack shows in place of");
+        // a used SOS Beacon: Resupply shows one slot up, and the beacon is the one that left
+        let closed = [row(reinforce, 0, Status::Unknown), Row { fill_top: 0.5, ..row(resupply, 1, Status::Active) }];
+        feed_n(&mut e, &closed, 1 + TAKEOVER_SCANS as usize);
+        assert_eq!(
+            names(&e),
+            ["Reinforce", "Resupply", "Orbital Laser", "B-1 Supply Pack", "Eagle 500kg Bomb", "Orbital Precision Strike"]
+        );
+    }
+
+    #[test]
+    fn a_stratagem_the_game_gives_takes_its_slot_without_dropping_the_players() {
+        let mut e = engine();
+        let rows = menu(&e, &LOADOUT);
+        feed_n(&mut e, &rows, 2);
+        // the closed HUD shows the Hellbomb as it comes in, where the plugin has the Laser
+        let closed = [row(idx(&e, "Reinforce"), 0, Status::Unknown), row(idx(&e, HELLBOMB), 3, Status::Ready)];
+        feed_n(&mut e, &closed, 1 + TAKEOVER_SCANS as usize);
+        assert_eq!(names(&e), with_hellbomb());
+    }
+
+    #[test]
+    fn typing_a_code_in_a_menu_that_moved_teaches_no_key_another_stratagems_code() {
+        let mut e = engine();
+        let start: Vec<Row> = LOADOUT.iter().enumerate().map(|(k, n)| arrows(&e, n, k, false)).collect();
+        feed_n(&mut e, &start, CODE_CONFIRM as usize);
+        let (reinforce, laser) = (idx(&e, "Reinforce"), idx(&e, "Orbital Laser"));
+        // the Hellbomb comes in unseen, and the Laser, called in from its key, shows one slot down
+        assert!(e.mark_called(laser));
+        let inbound = Row { landed: true, timer: Some(3), fill_top: 0.5, ..row(laser, 4, Status::Active) };
+        feed_n(&mut e, &[row(reinforce, 0, Status::Unknown), inbound.clone()], 1 + TAKEOVER_SCANS as usize);
+        // the Precision Strike is called in from its key: while its code is typed the menu is open, and every row but
+        // its own is dimmed
+        let typing: Vec<Row> =
+            with_hellbomb().iter().enumerate().map(|(k, n)| if k == 4 { inbound.clone() } else { arrows(&e, n, k, k != 7) }).collect();
+        for read in 1..=CODE_CONFIRM + 2 {
+            feed(&mut e, &typing);
+            assert!(wrong_codes(&e).is_empty(), "reading {read}: {:?}", wrong_codes(&e));
+        }
+        assert_eq!(names(&e), with_hellbomb());
+        // the Scan key afterwards, the Supply Pack cooling down
+        let mut rescan: Vec<Row> = with_hellbomb().iter().enumerate().map(|(k, n)| arrows(&e, n, k, false)).collect();
+        rescan[5] = cooling(idx(&e, "B-1 Supply Pack"), 5, 0.9, Some(400));
+        e.menu_read(&[vec![row(reinforce, 0, Status::Unknown)], rescan.clone(), rescan]);
+        assert_eq!(names(&e), with_hellbomb());
+        assert_eq!(view(&e, 5).status, Status::Cooldown, "the Supply Pack, on its own key");
+        assert!(wrong_codes(&e).is_empty(), "{:?}", wrong_codes(&e));
+    }
+
+    #[test]
+    fn a_row_is_taken_for_its_slots_own_only_under_the_overlay() {
+        let mut e = engine();
+        let rows = menu(&e, &LOADOUT);
+        feed_n(&mut e, &rows, 2);
+        let (hellbomb, laser) = (idx(&e, HELLBOMB), idx(&e, "Orbital Laser"));
+        // dimmed with its arrows showing, a row reads as covered: it is what it says
+        assert_eq!(e.keep_overlaid(&[arrows(&e, HELLBOMB, 3, true)])[0].index, hellbomb);
+        // cooling down where the plugin has the Laser, with the Laser read one slot down: the menu moved along
+        let moved = [cooling(hellbomb, 3, 0.9, Some(60)), row(laser, 4, Status::Ready)];
+        assert_eq!(e.keep_overlaid(&moved)[0].index, hellbomb);
+        // alone under the overlay it is taken for the Laser, and whatever was read beside it is not the Laser's code
+        let alone = [Row { code: Some("RUUD".into()), ..cooling(hellbomb, 3, 0.9, Some(60)) }];
+        let kept = e.keep_overlaid(&alone);
+        assert_eq!((kept[0].index, kept[0].code.clone()), (laser, None));
+    }
+
+    #[test]
+    fn a_called_stratagem_read_as_another_of_the_players_keeps_its_slot() {
+        let mut e = engine();
+        let rows = menu(&e, &LOADOUT);
+        feed_n(&mut e, &rows, 2);
+        let (reinforce, laser, pack) = (idx(&e, "Reinforce"), idx(&e, "Orbital Laser"), idx(&e, "B-1 Supply Pack"));
+        // the Laser is called in from its key; under the overlay its icon reads as the Supply Pack, listed next to it
+        assert!(e.mark_called(laser));
+        let misread = [row(reinforce, 0, Status::Unknown), Row { fill_top: 0.6, ..row(pack, 3, Status::Active) }];
+        feed_n(&mut e, &misread, 2 * TAKEOVER_SCANS as usize);
+        assert_eq!(names(&e), LOADOUT, "nothing moved");
+        assert_eq!((view(&e, 3).status, view(&e, 4).status), (Status::Active, Status::Ready), "the Laser is the one on its way");
+    }
+
+    #[test]
+    fn a_stratagem_read_twice_in_a_scan_moves_nothing() {
+        let mut e = engine();
+        let rows = menu(&e, &LOADOUT);
+        feed_n(&mut e, &rows, 2);
+        let (reinforce, pack) = (idx(&e, "Reinforce"), idx(&e, "B-1 Supply Pack"));
+        // the Supply Pack at its own slot, and where the plugin has the Laser: one of the two is a misread
+        let twice = [row(reinforce, 0, Status::Unknown), row(pack, 3, Status::Ready), row(pack, 4, Status::Ready)];
+        feed_n(&mut e, &twice, 2 * TAKEOVER_SCANS as usize);
+        assert_eq!(names(&e), LOADOUT);
+        e.menu_read(&[twice.to_vec(), twice.to_vec()]);
+        assert_eq!(names(&e), LOADOUT);
+    }
+
+    #[test]
+    fn a_key_never_learns_another_stratagems_code_nor_one_from_an_unsure_row() {
+        let mut e = engine();
+        let (bomb, pack) = (idx(&e, "Eagle 500kg Bomb"), idx(&e, "B-1 Supply Pack"));
+        let shown = |code: &str| Row { code: Some(code.into()), ..row(bomb, 5, Status::Ready) };
+        // the Supply Pack's code on the 500kg's row: whole, cut short, with a stray arrow
+        for read in [e.matcher.catalog[pack].code.clone(), "DLDUU".into(), "DLDUUDR".into()] {
+            feed_n(&mut e, &[shown(&read)], CODE_CONFIRM as usize + 2);
+            assert_eq!(view(&e, 5).code, None, "{read}");
+        }
+        // a code no stratagem has is one the game changed: taken once confirmed, on rows surely the 500kg's
+        feed_n(&mut e, &[Row { sure: false, ..shown("LLRRU") }], CODE_CONFIRM as usize + 2);
+        assert_eq!(view(&e, 5).code, None, "not from a row that may be another stratagem's");
+        feed_n(&mut e, &[shown("LLRRU")], CODE_CONFIRM as usize);
+        assert_eq!(view(&e, 5).code.as_deref(), Some("LLRRU"));
+    }
+
+    #[test]
+    fn a_menu_read_takes_the_rows_that_settled_short_of_a_whole_menu() {
+        let mut e = engine();
+        let rows = menu(&e, &LOADOUT);
+        feed_n(&mut e, &rows, 2);
+        // the Hellbomb came in unseen; the Scan key reads the menu, one row of it not surely
+        let mut open = menu(&e, &with_hellbomb());
+        open[5].sure = false;
+        assert!(e.open_menu(&open).is_none(), "no whole menu to lay out");
+        assert!(e.menu_read(&[vec![row(idx(&e, "Reinforce"), 0, Status::Unknown)], open.clone(), open]));
+        assert_eq!(names(&e), with_hellbomb());
+    }
+
+    #[test]
+    fn a_menu_listing_a_stratagem_twice_is_no_layout() {
+        let e = engine();
+        let mut twice = menu(&e, &LOADOUT);
+        assert!(e.open_menu(&twice).is_some());
+        twice[4] = row(idx(&e, "Orbital Laser"), 4, Status::Ready);
+        assert!(e.open_menu(&twice).is_none());
+    }
 
     fn card(e: &Engine, names: &[&str]) -> Vec<(usize, bool)> {
         names.iter().map(|n| (idx(e, n), true)).collect()

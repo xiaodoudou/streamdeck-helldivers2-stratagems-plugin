@@ -6,6 +6,9 @@ What changed in each version of the plugin, newest first. The versions follow [s
 
 ### Fixed
 
+- **A key calling another stratagem.** After a mission's stratagem such as the Hellbomb came into the menu, a key could show one stratagem and type the code of another, and a rescan didn't always put it right. This came with 0.6.0. A row is no longer taken for the stratagem the plugin had in its place once the menu has moved, and a key never types a code that belongs to another stratagem.
+- **Stratagems dropped or left on the wrong key when the menu moves.** When the game adds a stratagem to the menu or takes one back while the menu is closed, your stratagems now move along together, each with its cooldown. Before, the first one seen took the next one's key, and that one was gone until the menu was read again.
+- **A rescan that changed nothing.** The Scan key now takes every row it reads the same twice, even when another row of the menu can't be read for sure.
 - **A stratagem read as its neighbour.** When the menu moved while its rows were on screen, a slot could keep the stratagem that used to sit there, because stratagems of a family look alike.
 
 ## [0.6.0] - 2026-11-29
