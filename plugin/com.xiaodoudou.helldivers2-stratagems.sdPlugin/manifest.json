@@ -42,7 +42,7 @@
     {
       "UUID": "com.xiaodoudou.helldivers2-stratagems.setup",
       "Name": "Stratagem Setup",
-      "Tooltip": "Calls in two to four stratagem slots one after the other, throwing each; a stratagem that is not ready is skipped.",
+      "Tooltip": "Calls in one to four stratagem slots one after the other, throwing each when there are several; a stratagem that is not ready is skipped.",
       "Icon": "imgs/setup_icon",
       "PropertyInspectorPath": "pi/pi.html",
       "Controllers": [

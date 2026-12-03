@@ -13,7 +13,7 @@ In the Stream Deck app, the plugin adds a category named **Helldivers 2 Stratage
 | Scan Now | The Scan key. Its animated radar shows whether the game is being read, and pressing it reads the stratagem menu right away. Its settings panel holds the settings of the whole plugin. |
 | Stratagem Slot | One stratagem. Add one per stratagem you want on the deck. |
 | Clear Stratagem Slots | Empties every slot. They fill again on the next scan. |
-| Stratagem Setup | Two to four of your loadout stratagems on one key: a press calls them in one after the other and throws each. See [Stratagem Setup](#stratagem-setup). |
+| Stratagem Setup | One to four of your loadout stratagems on one key: a press calls them in one after the other and throws each. With a single one, the throw is left to you. See [Stratagem Setup](#stratagem-setup). |
 
 A slot shows the stratagem at the same position in the game's stratagem menu. The menu always starts with Reinforce, SOS Beacon and Resupply, so:
 
@@ -34,8 +34,8 @@ The plugin calls a stratagem in the way you would: it opens the stratagem menu a
 - *Stratagem menu* is the key that opens the menu (Left Ctrl by default).
 - *Menu mode* must match the game's own option for the stratagem menu: *Hold while entering* if you hold the key, *Tap to toggle* if a tap opens the menu and the next one closes it.
 - *Up*, *Down*, *Left* and *Right* are the keys of the codes (W, S, A and D by default; the arrow keys work as well if you bound them).
-- *Throw* is the key or mouse button you throw a stratagem with (the left mouse button by default in the game). Stratagem Setup keys need it, since they throw each stratagem before calling the next.
-- *Throw after calling in* makes the slot keys throw too, right after the code (off by default). A configuration from before 0.5.2 with a throw key set has it on, since setting the key was what made the keys throw then.
+- *Throw* is the key or mouse button you throw a stratagem with (the left mouse button by default in the game). A Stratagem Setup key with several stratagems needs it, since it throws each one before calling the next.
+- *Throw after calling in* makes the slot keys, and a Stratagem Setup key with a single stratagem, throw too, right after the code (off by default). A configuration from before 0.5.2 with a throw key set has it on, since setting the key was what made the keys throw then.
 
 To set an input, click its box, then press the key or mouse button, anywhere in the panel. The boxes take the letters and digits, the arrow keys, Home, End, Insert, Delete, Page Up and Page Down, the function keys and the five mouse buttons, so you can match whatever you have bound in the game. Backspace clears the throw key.
 
@@ -51,11 +51,13 @@ Press a slot key to call its stratagem in. It types the code the stratagem menu 
 
 ### Stratagem Setup
 
-A Stratagem Setup key calls several stratagems in with one press, such as a sentry and the supply pack that goes with it. In its settings, pick two to four stratagems of your loadout, numbered in the order you chose them: *Loadout 1* is the first. A new key takes the first two. The plugin finds them in the stratagem menu wherever they are. It knows your loadout from your card on the loadout screen, looks for the first of your stratagems in the menu, and takes the others in order after it, so the stratagems a mission puts before yours don't throw it off, even one the plugin can't read. If the plugin only started during the mission, it hasn't seen the loadout screen: it then counts your stratagems in the menu, skipping the ones every mission gives.
+A Stratagem Setup key calls stratagems in by their place in your loadout, one or several with one press, such as a sentry and the supply pack that goes with it. In its settings, pick one to four stratagems of your loadout, numbered in the order you chose them: *Loadout 1* is the first. A new key takes the first two. The plugin finds them in the stratagem menu wherever they are. It knows your loadout from your card on the loadout screen, looks for the first of your stratagems in the menu, and takes the others in order after it, so the stratagems a mission puts before yours don't throw it off, even one the plugin can't read. If the plugin only started during the mission, it hasn't seen the loadout screen: it then counts your stratagems in the menu, skipping the ones every mission gives.
 
-Pressing it calls each slot's stratagem in, in the order chosen, and throws it before the next, since you can only hold one at a time. So it needs the *Throw* input, set on the Scan key; without it, the key shows a warning triangle and nothing is typed. A stratagem that isn't ready (cooling down, unavailable, or already on its way) is skipped, and the others are called in. Between two stratagems, the plugin waits a second after the throw, so that the throw has ended when it opens the menu again.
+With several stratagems, pressing it calls each one in, in the order chosen, and throws it before the next, since you can only hold one at a time. So it needs the *Throw* input, which the plugin takes from the game or you set on the Scan key; without it, the key pulses red and nothing is typed. A stratagem that isn't ready (cooling down, unavailable, or already on its way) is skipped, and the others are called in. Between two stratagems, the plugin waits a second after the throw, so that the throw has ended when it opens the menu again.
 
-The key shows its stratagems' icons side by side for two, and in a square for three or four, each with its own cooldown, like the slot keys. Until the plugin has read your loadout, each place shows the signal icon of a slot not read yet.
+With a single stratagem, the key works as a slot key does, only for a place in your loadout and not a row of the menu: it types the code and leaves the throw to you. It throws only when *Throw after calling in* is checked.
+
+The key shows a single stratagem across the whole key, two side by side, and three or four in a square, each with its own cooldown, like the slot keys. Until the plugin has read your loadout, each place shows the signal icon of a slot not read yet.
 
 ### What a slot key shows
 
@@ -101,7 +103,7 @@ They are on the Scan key's settings panel and apply to every key.
 | HUD curve | the game's | The game's HUD Curve (0 to 1), when set by hand. The plugin flattens a curved HUD before reading it |
 | Game resolution | the game's | The game's size in pixels. The plugin measures the game's window, and the line under the box shows what was found. When Windows hides the window from the plugin, it takes the resolution the game saved. Set by hand, *auto* measures the window, and a size such as `2560x1440` is used as typed: the fallback is then the main screen's size, which differs from the game's if the game doesn't run at the screen's resolution |
 | Stratagem menu, Menu mode, Up, Down, Left, Right, Throw | the game's | See [Matching the game's controls](#matching-the-games-controls). Set by hand, they start at Left Ctrl, Hold, W, S, A, D and none |
-| Throw after calling in | Off | Checked: a slot key throws its stratagem right after the code |
+| Throw after calling in | Off | Checked: a slot key throws its stratagem right after the code, and so does a Stratagem Setup key with a single stratagem |
 | Menu open delay | 120 ms | Wait after opening the menu, before the first arrow |
 | Scan menu wait | 350 ms | Added to *Menu open delay*: the longest the plugin waits for a menu it opened to show. It reads the menu as soon as it has settled, and closes it right away |
 | Key hold | 35 ms | How long each key is held down |

@@ -48,7 +48,7 @@ pub struct Config {
     pub left: String,
     pub right: String,
     pub throw_key: String,
-    pub auto_throw: bool, // a slot key throws its stratagem after the code (a Stratagem Setup key always does)
+    pub auto_throw: bool, // a slot key, or a Setup key of one stratagem, throws it after the code (one of several always does)
     pub menu_open_delay_ms: u64,
     pub scan_open_wait_ms: u64,
     pub key_hold_ms: u64,
