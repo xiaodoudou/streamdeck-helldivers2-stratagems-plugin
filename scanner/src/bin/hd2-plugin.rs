@@ -45,7 +45,7 @@ struct Key {
 // A Stratagem Setup key calls SETUP_MIN to LOADOUT_SIZE of the player's loadout stratagems, picked by their place in the
 // loadout rather than by menu slot (see Plugin::loadout_slot); a new one takes SETUP_DEFAULT (1-based: the first two).
 // Between two of its stratagems it waits SETUP_GAP after the throw, so that the throw has ended when the menu opens again.
-const SETUP_MIN: usize = 2;
+const SETUP_MIN: usize = 1;
 const LOADOUT_SIZE: usize = 4;
 const SETUP_DEFAULT: [usize; 2] = [1, 2];
 const SETUP_GAP: Duration = Duration::from_millis(1000);
@@ -441,15 +441,16 @@ fn acquiring_img(step: usize, idle: bool, size: usize) -> Img {
     img
 }
 
-/// A Stratagem Setup key's picture: its slots as their own keys show them, side by side for two, in a square of four
-/// places for three or four (the third centred under the first two). `cells` pairs each place with its stratagem's
-/// picture as its slot key draws it, when it shows one.
+/// A Stratagem Setup key's picture: its slots as their own keys show them. One fills the key, as on its slot key;
+/// two sit side by side, and three or four in a square of four places (the third centred under the first two).
+/// `cells` pairs each place with its stratagem's picture as its slot key draws it, when it shows one.
 fn setup_png(cells: &[(Cell, Option<Vec<u8>>)]) -> Vec<u8> {
     const CELL: usize = 68;
-    let places: &[(usize, usize)] = match cells.len() {
-        0..=2 => &[(2, 38), (74, 38)],
-        3 => &[(2, 2), (74, 2), (38, 74)],
-        _ => &[(2, 2), (74, 2), (2, 74), (74, 74)],
+    let (side, places): (usize, &[(usize, usize)]) = match cells.len() {
+        1 => (ICON_SIZE, &[(0, 0)]),
+        0 | 2 => (CELL, &[(2, 38), (74, 38)]),
+        3 => (CELL, &[(2, 2), (74, 2), (38, 74)]),
+        _ => (CELL, &[(2, 2), (74, 2), (2, 74), (74, 74)]),
     };
     let mut key = Img::new(ICON_SIZE, ICON_SIZE);
     for (&(x, y), (cell, png)) in places.iter().zip(cells) {
@@ -457,14 +458,14 @@ fn setup_png(cells: &[(Cell, Option<Vec<u8>>)]) -> Vec<u8> {
             Cell::Icon(_) => png
                 .as_deref()
                 .and_then(|b| Img::decode_png(b).ok())
-                .map(|i| i.resize_area(CELL, CELL))
-                .unwrap_or_else(|| Img::new(CELL, CELL)),
-            &Cell::Waiting(step, idle) => acquiring_img(step, idle, CELL),
-            Cell::Empty => Img::new(CELL, CELL),
+                .map(|i| i.resize_area(side, side))
+                .unwrap_or_else(|| Img::new(side, side)),
+            &Cell::Waiting(step, idle) => acquiring_img(step, idle, side),
+            Cell::Empty => Img::new(side, side),
         };
-        for row in 0..CELL {
+        for row in 0..side {
             let to = ((y + row) * ICON_SIZE + x) * 3;
-            key.px[to..to + CELL * 3].copy_from_slice(&cell.px[row * CELL * 3..(row + 1) * CELL * 3]);
+            key.px[to..to + side * 3].copy_from_slice(&cell.px[row * side * 3..(row + 1) * side * 3]);
         }
     }
     png_rgba(&key)
@@ -475,6 +476,11 @@ fn setup_png(cells: &[(Cell, Option<Vec<u8>>)]) -> Vec<u8> {
 /// mission HUD can't be read, the game is the only judge left.
 fn callable(v: &SlotView, now: Instant) -> bool {
     v.prefilled || !matches!(v.status, Status::Cooldown | Status::Unavailable | Status::Active) || near_ready(v, now)
+}
+
+/// A Setup key of several stratagems throws each to call the next; a single one throws as slot keys do (auto_throw).
+fn setup_throws(picked: usize, auto_throw: bool) -> bool {
+    picked > 1 || auto_throw
 }
 
 const BADGE_BG: [f32; 3] = [232.0, 229.0, 206.0];
@@ -1361,9 +1367,10 @@ async fn main() {
                                 }
                             }
                             // call every one of its loadout stratagems that is ready, in order, throwing each before the
-                            // next; the others are skipped
+                            // next; the others are skipped. A key of one stratagem throws only as a slot key does.
                             SETUP => {
                                 let picked = p.keys.get(&context).map(|k| k.loadout.clone()).unwrap_or_default();
+                                let throw = setup_throws(picked.len(), c.auto_throw);
                                 let now = Instant::now();
                                 let calls: Vec<(usize, String, String)> = picked
                                     .iter()
@@ -1371,7 +1378,7 @@ async fn main() {
                                     .filter(|v| callable(v, now))
                                     .map(|v| (v.index, v.code.unwrap_or_else(|| p.catalog[v.index].code.clone()), p.catalog[v.index].name.clone()))
                                     .collect();
-                                if c.throw_key.is_empty() {
+                                if picked.len() > 1 && c.throw_key.is_empty() {
                                     log("stratagem setup refused: it throws each stratagem, so it needs the throw key (set it on the Scan key)");
                                     p.flash(&context, Flash::Denied)
                                 } else if calls.is_empty() {
@@ -1379,8 +1386,9 @@ async fn main() {
                                     p.flash(&context, Flash::Denied)
                                 } else {
                                     log(format!(
-                                        "stratagem setup: calling {}",
-                                        calls.iter().map(|(_, code, name)| format!("{name} ({code})")).collect::<Vec<_>>().join(", then ")
+                                        "stratagem setup: calling {}{}",
+                                        calls.iter().map(|(_, code, name)| format!("{name} ({code})")).collect::<Vec<_>>().join(", then "),
+                                        if throw { "" } else { ", not thrown" }
                                     ));
                                     let (engine, wake) = (engine.clone(), wake.clone());
                                     tokio::task::spawn_blocking(move || {
@@ -1390,7 +1398,7 @@ async fn main() {
                                                 std::thread::sleep(SETUP_GAP);
                                             }
                                             let open = c.menu_mode != "hold" && engine.lock().unwrap_or_else(|p| p.into_inner()).menu_showing(&c);
-                                            result = engine::fire(code, &c, true, open);
+                                            result = engine::fire(code, &c, throw, open);
                                             if result.is_err() {
                                                 break;
                                             }
@@ -1923,7 +1931,7 @@ mod tests {
         ["Reinforce", "SoS Beacon", "Resupply", "Orbital Laser", "LAS-98 Laser Cannon", "LIFT-182 Warp Pack", "M-102 Gunner FRV"];
 
     #[test]
-    fn a_stratagem_setup_key_keeps_two_to_four_loadout_stratagems_and_saves_a_default() {
+    fn a_stratagem_setup_key_keeps_one_to_four_loadout_stratagems_and_saves_a_default() {
         let mut p = plugin(vec![]);
         let out = p.register(SETUP, "s", &json!({ "slots": [4, 5] }));
         match &out[0] {
@@ -1937,9 +1945,11 @@ mod tests {
         let out = p.register(SETUP, "t", &json!({ "loadout": [3, 1, 3, 0, 5, 4, 2] }));
         assert!(out.iter().all(|m| !matches!(m, MessageOut::SetSettings { .. })));
         assert_eq!(p.keys["t"].loadout, [2, 0, 3, 1]);
-        // fewer than two: the default
+        // one is enough; none: the default
         p.register(SETUP, "u", &json!({ "loadout": [4] }));
-        assert_eq!(p.keys["u"].loadout, [0, 1]);
+        assert_eq!(p.keys["u"].loadout, [3]);
+        p.register(SETUP, "v", &json!({ "loadout": [0, 7] }));
+        assert_eq!(p.keys["v"].loadout, [0, 1]);
     }
 
     #[test]
@@ -2036,6 +2046,40 @@ mod tests {
         assert_eq!(p.setups.len(), 1, "cached");
         p.paint("two");
         assert_eq!(p.setups.len(), 1);
+    }
+
+    #[test]
+    fn a_stratagem_setup_key_with_one_stratagem_shows_it_as_its_slot_key_does() {
+        let mut p = plugin_with(&MENU);
+        // the loadout's first stratagem, the Orbital Laser, which the menu has in its fourth slot
+        p.register(SETUP, "one", &json!({ "loadout": [1] }));
+        p.register(SLOT, "slot", &json!({ "slot": 4 }));
+        let pixels = |p: &mut Plugin, key: &str| {
+            let png = B64.decode(image_of(&p.paint(key)[0]).strip_prefix("data:image/png;base64,").expect("a PNG")).unwrap();
+            decode(&png)
+        };
+        assert_eq!(pixels(&mut p, "one"), pixels(&mut p, "slot"), "ready: across the whole key");
+        // cooling down: the fill and the seconds left, as on the slot key
+        let laser = p.loadout[3].as_ref().expect("the Orbital Laser").index;
+        let ready = Some(engine::ReadyAt { at: Instant::now() + Duration::from_secs(40), timed: true });
+        p.loadout[3] = Some(SlotView { ready, ..sv(laser, Status::Cooldown, 0.5, None) });
+        assert_eq!(pixels(&mut p, "one"), pixels(&mut p, "slot"), "cooling down");
+        // not read yet: the waiting signal across the whole key
+        let mut p = plugin_with(&[]);
+        p.register(SETUP, "one", &json!({ "loadout": [1] }));
+        let (w, h, px) = pixels(&mut p, "one");
+        let at = |x: usize, y: usize| -> [u8; 3] { std::array::from_fn(|c| px[(y * w + x) * 4 + c]) };
+        assert_eq!((w, h), (144, 144));
+        assert_eq!((at(3, 3), at(72, 96)), ([90, 80, 47], [255, 255, 238]), "the signal's frame, and its dot");
+    }
+
+    #[test]
+    fn a_stratagem_setup_key_with_one_stratagem_throws_only_as_the_slot_keys_do() {
+        assert!(!setup_throws(1, false), "the throw is left to the player");
+        assert!(setup_throws(1, true), "with Throw after calling in");
+        for picked in 2..=LOADOUT_SIZE {
+            assert!(setup_throws(picked, false) && setup_throws(picked, true), "{picked}: each is thrown before the next");
+        }
     }
 
     #[test]

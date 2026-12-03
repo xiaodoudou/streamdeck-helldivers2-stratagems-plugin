@@ -32,7 +32,7 @@
   <div class="row"><label for="setup3">Then</label><select id="setup3" class="setup"></select></div>
   <div class="row"><label for="setup4">Then</label><select id="setup4" class="setup"></select></div>
   <div id="setupMsg" class="hint"></div>
-  <div class="hint">Stratagems of your loadout, numbered in the order you chose them: 1 is the first. They are found in the stratagem menu wherever they are, even when a mission adds stratagems of its own before them. A press calls each one in, in this order, and throws it before the next; one that isn't ready is skipped. It needs the Throw input, set on the Scan Now key.</div>
+  <div class="hint">Stratagems of your loadout, numbered in the order you chose them: 1 is the first. They are found in the stratagem menu wherever they are, even when a mission adds stratagems of its own before them. A press calls each one in, in this order, and throws it before the next; one that isn't ready is skipped. It needs the Throw input for that, set on the Scan Now key. With a single stratagem, the key types its code and leaves the throw to you, unless Throw after calling in is checked.</div>
 </div>
 
 <div id="globalBlock" style="display:none">
@@ -71,7 +71,7 @@
 <div class="row"><label for="no_cooldown_lock">No cooldown lock</label><input id="no_cooldown_lock" type="checkbox"></div>
 <div class="hint">On: a key types its code even while it shows a cooldown or unavailable, and the game decides.</div>
 <div class="row"><label for="auto_throw">Throw after calling in</label><input id="auto_throw" type="checkbox"></div>
-<div class="hint">On: a key throws its stratagem after typing the code, with the Throw input. Stratagem Setup keys always throw.</div>
+<div class="hint">On: a key throws its stratagem after typing the code, with the Throw input. A Stratagem Setup key with several stratagems always throws.</div>
 
 <h3>Timing (ms)</h3>
 <div class="row"><label for="menu_open_delay_ms">Menu open delay</label><input id="menu_open_delay_ms" type="number" min="0" max="2000" step="10"></div>
@@ -105,11 +105,11 @@ let ws, ctx, settings = {}, listening = null, taken = null, msgTimer = null;
 for (let i = 0; i <= 10; i++) $('hud_curve').add(new Option((i / 10).toFixed(1), String(i / 10)));
 const sel = $('slot');
 for (let i = 1; i <= 12; i++) sel.add(new Option(String(i), String(i)));
-// a Stratagem Setup key: two of the four loadout stratagems or more, each once; mirrors SETUP_* in the plugin
+// a Stratagem Setup key: one to four of the loadout stratagems, each once; mirrors SETUP_* in the plugin
 const SETUP = ['setup1', 'setup2', 'setup3', 'setup4'];
 const SETUP_DEFAULT = [1, 2];
 for (const [k, id] of SETUP.entries()) {
-  if (k >= 2) $(id).add(new Option('none', ''));
+  if (k >= 1) $(id).add(new Option('none', ''));
   for (let i = 1; i <= 4; i++) $(id).add(new Option(`Loadout ${i}`, String(i)));
 }
 function setupError(text) {
@@ -117,7 +117,7 @@ function setupError(text) {
   $('setupMsg').textContent = text;
 }
 function showSetup() {
-  const picked = Array.isArray(settings.loadout) && settings.loadout.length >= 2 ? settings.loadout : SETUP_DEFAULT;
+  const picked = Array.isArray(settings.loadout) && settings.loadout.length >= 1 ? settings.loadout : SETUP_DEFAULT;
   SETUP.forEach((id, k) => { $(id).value = picked[k] ? String(picked[k]) : ''; $(id).classList.remove('bad'); });
   setupError('');
 }

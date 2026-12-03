@@ -4,6 +4,10 @@ What changed in each version of the plugin, newest first. The versions follow [s
 
 ## [Unreleased]
 
+### Changed
+
+- **A Stratagem Setup key can hold a single stratagem.** It took two to four; one is enough now, so a key can stand for a place in your loadout, which a mission's stratagems don't move. Such a key shows its stratagem across the whole key and works as a slot key does: it types the code and leaves the throw to you, unless *Throw after calling in* is checked.
+
 ### Fixed
 
 - **A key calling another stratagem.** After a mission's stratagem such as the Hellbomb came into the menu, a key could show one stratagem and type the code of another, and a rescan didn't always put it right. This came with 0.6.0. A row is no longer taken for the stratagem the plugin had in its place once the menu has moved, and a key never types a code that belongs to another stratagem.
