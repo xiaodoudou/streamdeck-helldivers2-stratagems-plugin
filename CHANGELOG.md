@@ -4,6 +4,19 @@ What changed in each version of the plugin, newest first. The versions follow [s
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-03
+
+### Changed
+
+- **A Stratagem Setup key can hold a single stratagem.** It took two to four; one is enough now, so a key can stand for a place in your loadout, which a mission's stratagems don't move. Such a key shows its stratagem across the whole key and works as a slot key does: it types the code and leaves the throw to you, unless *Throw after calling in* is checked.
+
+### Fixed
+
+- **A key calling another stratagem.** After a mission's stratagem such as the Hellbomb came into the menu, a key could show one stratagem and type the code of another, and a rescan didn't always put it right. This came with 0.6.0. A row is no longer taken for the stratagem the plugin had in its place once the menu has moved, and a key never types a code that belongs to another stratagem.
+- **Stratagems dropped or left on the wrong key when the menu moves.** When the game adds a stratagem to the menu or takes one back while the menu is closed, your stratagems now move along together, each with its cooldown. Before, the first one seen took the next one's key, and that one was gone until the menu was read again.
+- **A rescan that changed nothing.** The Scan key now takes every row it reads the same twice, even when another row of the menu can't be read for sure.
+- **A stratagem read as its neighbour.** When the menu moved while its rows were on screen, a slot could keep the stratagem that used to sit there, because stratagems of a family look alike.
+
 ## [0.6.0] - 2026-11-29
 
 ### Added
@@ -139,7 +152,8 @@ The first version.
 - **A Clear Stratagem Slots key** that empties every slot until the next scan.
 - **Settings on the Scan key**, shared by every key: the scan period, the inputs, the timings, and the game's resolution for when its window can't be measured (the panel shows the size the plugin found).
 
-[Unreleased]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.6.0...dev
+[Unreleased]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.6.1...dev
+[0.6.1]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.5.6...v0.6.0
 [0.5.6]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.5.5...v0.5.6
 [0.5.5]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.5.4...v0.5.5

@@ -40,6 +40,8 @@ The rows of the menu sit at fixed places. At 2560x1440 the first icon's top is a
 
 A few stratagems share one icon, such as SSSD Delivery and Upload Data. For those, the matcher reads the arrow code on the row and picks the stratagem whose code it is.
 
+A slot that still shows the stratagem matched there on the last scan skips the ranking, which keeps a row steady while the game's overlay covers its icon. It gives that stratagem up when another icon fits the row clearly better: stratagems of a family share the frame and much of the glyph, so when the menu moves along, the one a slot remembers would otherwise pass for the one that was listed next to it.
+
 ### HUD scale and curve
 
 The game's HUD Scale and HUD Curve settings change where the rows are and how they look. Every two seconds the plugin reads `hud_scale` and `hud_curve` from the newest `saves\*_user_settings.config` in `%APPDATA%\Arrowhead\Helldivers2`. The icons are scaled by HUD Scale divided by 0.9, the game's scale at which the sizes above were measured.
@@ -61,6 +63,12 @@ The icons are the game's own. `data/icons/` holds the texture the game keeps for
 ## Following the game over time
 
 `engine.rs` turns single readings into what the keys show. A stratagem must be seen in the same slot for a few scans in a row before its key shows it (*Confirm after*), and another stratagem must be read there four times in a row to take the slot over. Status changes are confirmed the same way. The open menu is an exception, since it shows every slot: read the same twice in a row, it lays all the slots out at once. That matters when the game moves the menu along, as it does when a mission hands out a stratagem (SEAF Artillery comes in after Resupply) or takes one back (a used SOS Beacon): every stratagem goes to its new slot with its cooldown and badge, instead of the slots following one by one and mixing old and new places meanwhile.
+
+With the menu closed, the plugin can't see that it moved, only that a stratagem it has in one slot shows in another. It then moves that stratagem and every one listed after it by as much, each keeping what it showed. Further down, a stratagem came into the menu above it: the player's stratagems listed just before it move too, as the game lists its own first, and the slot left behind stays empty until the newcomer is read. Further up, as many left the menu: a mission's stratagem first, then a used SOS Beacon. One of the game's stratagems showing where one of the player's sat makes room the same way. Moving slots takes four sure readings in a row, or a reading the Scan key took twice.
+
+Through the overlay one icon can pass for another, so a covered row that names a stratagem the plugin has nowhere is read as the stratagem of its slot. So is one that names a stratagem of another slot, when the slot's own is on its way and that one isn't: of the two, the one called in is the one under the overlay. Not a row that shows its arrows, which is in the clear even when dimmed, and not when the slot's own stratagem is read elsewhere in the same scan: the menu moved, and the row is the newcomer it says it is. A stratagem a reading shows twice moves nothing, as the menu lists each once and one of the two is a misread.
+
+Each time the menu is open the plugin reads the arrows of every row, and a key types the code read the same three times on a row that is surely its stratagem's, so a code the game changes is followed. No code in the game starts another, so a read that goes with another stratagem's code was read off the wrong row, and no key ever types it.
 
 With the menu closed, the HUD shows much less: Reinforce, the rows of call-ins in flight, and a notice when a cooldown ends. The engine fills the gaps:
 
