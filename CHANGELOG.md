@@ -4,6 +4,12 @@ What changed in each version of the plugin, newest first. The versions follow [s
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-09
+
+### Fixed
+
+- **Loadout stratagems lost from the fifth row of the menu.** The rows of the stratagem menu now sit a little closer together than the plugin expected, most likely since a game update, and from the fifth row down it looked under the icons. Reinforce, SOS Beacon, Resupply and the fourth row kept working, but the rest of the loadout was never read in the mission: its keys showed the signal icon, or kept the stratagem from the loadout screen until it was used once. The plugin now follows the rows it finds, so a tighter or looser menu is read to its end.
+
 ## [0.6.1] - 2026-12-03
 
 ### Changed
@@ -152,7 +158,8 @@ The first version.
 - **A Clear Stratagem Slots key** that empties every slot until the next scan.
 - **Settings on the Scan key**, shared by every key: the scan period, the inputs, the timings, and the game's resolution for when its window can't be measured (the panel shows the size the plugin found).
 
-[Unreleased]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.6.1...dev
+[Unreleased]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.6.2...dev
+[0.6.2]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.5.6...v0.6.0
 [0.5.6]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.5.5...v0.5.6

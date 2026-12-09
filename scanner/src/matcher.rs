@@ -17,7 +17,9 @@ const X_TOL: f64 = 14.0;
 const BADGE_FRAC: f64 = 0.55; // the use-count badge covers the lower-right of the icon
 const FRAME_FRAC: f64 = 0.12; // lookalikes share the coloured frame, so identity is scored on the glyph
 const ROW0_Y: f64 = 108.0; // top of the first menu row (Reinforce) at 2560x1440
-const ROW_PITCH: f64 = 70.0;
+const ROW_PITCH: f64 = 70.0; // seen as tight as 68.3 at the same HUD scale (issue #24): rows are followed, see read_rows
+const ROW_PAD: f64 = 3.0; // search radius around a row's expected place; at 4, dimmed rows on real frames are lost
+const PITCH_TOL: f64 = 0.04; // share of ROW_PITCH the measured pitch, and a row's drift per slot, may differ by
 const MAX_ROWS: usize = 13; // slots read whatever gaps there are; past them, only a menu that carries on is read
 const MENU_END_GAP: usize = 2; // empty slots in a row past MAX_ROWS that end the menu
 const ROW_MIN: f32 = 0.55; // whole-icon score: real rows, dimmed included, >= 0.69; empty spots <= 0.40
@@ -259,6 +261,7 @@ pub struct Matcher {
     low_glyph: Vec<Vec<f32>>, // the glyph alone (no frame), small, for the loadout card's frameless icons
     sized: Option<Sized>,
     last: HashMap<usize, (usize, usize, usize)>, // slot -> (template, dx, dy) of the last sure match
+    tops: HashMap<usize, (isize, isize)>,        // slot -> (search window top, icon top) in the last read's column
     status: StatusReader,
     lookalikes: Vec<Vec<usize>>, // per stratagem, the others drawn with the same icon
 }
@@ -358,7 +361,7 @@ impl Matcher {
             }
         }
         let status = StatusReader::load(data);
-        Ok(Matcher { catalog, raw, low, low_glyph, sized: None, last: HashMap::new(), status, lookalikes })
+        Ok(Matcher { catalog, raw, low, low_glyph, sized: None, last: HashMap::new(), tops: HashMap::new(), status, lookalikes })
     }
 
     pub fn reset(&mut self) {
@@ -392,9 +395,16 @@ impl Matcher {
     pub fn read_rows(&mut self, col: &Img, h: usize, origin: (usize, usize), icon_scale: f64) -> Vec<Row> {
         let f = h as f64 / REF_HEIGHT * icon_scale;
         let size = (REF_ICON * f).round().max(16.0) as usize;
-        let pad = (3.0 * f).round().max(2.0) as isize;
+        let pad = (ROW_PAD * f).round().max(2.0) as isize;
         self.prepare(size);
+        self.tops.clear();
         let x = (REF_X * f).round() as isize - origin.0 as isize;
+        let pitch = ROW_PITCH * f;
+        let nominal = |k: usize| ((ROW0_Y + ROW_PITCH * k as f64) * f).round() as isize - origin.1 as isize;
+        // Each row is searched one pitch below the last sure one, so a menu a little tighter or looser than ROW_PITCH
+        // doesn't drift out of the window; the pitch, measured between the first and last sure rows, crosses gaps.
+        let mut first: Option<(usize, isize)> = None;
+        let mut anchor: Option<(usize, isize)> = None;
         let mut rows = Vec::new();
         let mut gap = false;
         let mut empty = 0;
@@ -402,7 +412,15 @@ impl Matcher {
             if k >= MAX_ROWS && empty >= MENU_END_GAP {
                 break;
             }
-            let y = ((ROW0_Y + ROW_PITCH * k as f64) * f).round() as isize - origin.1 as isize;
+            let y = match (first, anchor) {
+                (Some((fk, fy)), Some((ak, ay))) => {
+                    let step = if ak > fk { (ay - fy) as f64 / (ak - fk) as f64 } else { pitch };
+                    let step = step.clamp(pitch * (1.0 - PITCH_TOL), pitch * (1.0 + PITCH_TOL));
+                    let drift = ((pitch * PITCH_TOL * k as f64).round() as isize).max(pad);
+                    (ay + (step * (k - ak) as f64).round() as isize).clamp(nominal(k) - drift, nominal(k) + drift)
+                }
+                _ => nominal(k),
+            };
             let win = col.crop(x - pad, y - pad, size + 2 * pad as usize, size + 2 * pad as usize);
             if win.w < size || win.h < size {
                 break;
@@ -411,12 +429,18 @@ impl Matcher {
                 // dimmed rows only occur in the open menu, which is unbroken from slot 0; a row after a
                 // gap is a bright notice and must clear a bar scenery cannot (scenery reached 0.60)
                 Some((index, score, sure, dx, dy)) if !gap || score >= ROW_MIN_ISOLATED => {
-                    let top = ROW0_Y + ROW_PITCH * k as f64;
+                    let icon_y = y - pad + dy as isize;
+                    self.tops.insert(k, (y - pad, icon_y));
+                    if sure {
+                        first.get_or_insert((k, icon_y));
+                        anchor = Some((k, icon_y));
+                    }
+                    let top = (icon_y + origin.1 as isize) as f64 / f;
                     let line = self.status.read(col, f, size, top, origin);
                     let (index, sure) = self.resolve_lookalike(col, f, size, top, origin, k, index, sure);
                     let sized = self.sized.as_ref().expect("prepared");
                     let (fill_bottom, fill_top) = fill_profile(&win, dx, dy, &sized.images[index], size);
-                    let badge = read_badge(col, f, ROW0_Y + ROW_PITCH * k as f64, origin);
+                    let badge = read_badge(col, f, top, origin);
                     let code = line
                         .arrows
                         .then(|| self.status.read_arrows(col, f, size, top, origin, status::CODE_READ))
@@ -517,7 +541,8 @@ impl Matcher {
     pub fn slot_code(&mut self, col: &Img, h: usize, origin: (usize, usize), icon_scale: f64, k: usize) -> String {
         let f = h as f64 / REF_HEIGHT * icon_scale;
         let size = (REF_ICON * f).round().max(16.0) as usize;
-        self.status.read_arrows(col, f, size, ROW0_Y + ROW_PITCH * k as f64, origin, status::CODE_READ)
+        let top = self.tops.get(&k).map_or(ROW0_Y + ROW_PITCH * k as f64, |&(_, y)| (y + origin.1 as isize) as f64 / f);
+        self.status.read_arrows(col, f, size, top, origin, status::CODE_READ)
     }
 
     /// Groups of catalog stratagems whose icons are the same picture, by name.
@@ -931,7 +956,7 @@ mod tests {
         let f = h as f64 / REF_HEIGHT * scale;
         let r = |v: f64| v.round() as isize;
         let size = r(REF_ICON * f).max(16);
-        let pad = r(3.0 * f).max(2);
+        let pad = r(ROW_PAD * f).max(2);
         let top = ROW0_Y + ROW_PITCH * k as f64;
         let mut out = vec![("icon".to_string(), r(REF_X * f) - pad, r(top * f) - pad, r(REF_X * f) + size + pad, r(top * f) + size + pad)];
         let slack = r(SLACK * f).max(1);
@@ -1147,7 +1172,11 @@ mod tests {
     /// Draw catalog entry `index`'s icon in menu slot `k`, with `status` on its status line: an arrow
     /// code ("DDDUU"), a word template name ("word_cooldown") or nothing ("").
     fn draw_row(m: &Matcher, col: &mut Img, origin: (usize, usize), k: usize, index: usize, status: &str) {
-        let top = ROW0_Y + ROW_PITCH * k as f64;
+        draw_row_at(m, col, origin, ROW0_Y + ROW_PITCH * k as f64, index, status);
+    }
+
+    fn draw_row_at(m: &Matcher, col: &mut Img, origin: (usize, usize), top: f64, index: usize, status: &str) {
+        let top = top.round();
         paste(col, &m.raw[index].resize_area(57, 57), REF_X, top, origin);
         let template = |name: &str| Img::load_png(&data().join(format!("status/{name}.png"))).unwrap();
         if status.starts_with("word_") {
@@ -1240,13 +1269,13 @@ mod tests {
                 Img::load_png(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(format!("{name}.png"))).expect("fixture");
             let mut m = matcher();
             let first = read(&mut m, &col, (x0, y0));
-            let (size, pad) = (57usize, 3isize);
+            let (size, pad) = (57usize, ROW_PAD as isize);
             let sized = m.sized.as_ref().expect("prepared");
             let mut remembered = 0;
             for &(k, ref stratagem, _, _) in &first {
                 let Some(&(t, dx, dy)) = m.last.get(&k) else { continue };
-                let (x, y) = (REF_X.round() as isize - x0 as isize, (ROW0_Y + ROW_PITCH * k as f64).round() as isize - y0 as isize);
-                let win = col.crop(x - pad, y - pad, size + 2 * pad as usize, size + 2 * pad as usize);
+                let (x, y) = (REF_X.round() as isize - x0 as isize, m.tops[&k].0);
+                let win = col.crop(x - pad, y, size + 2 * pad as usize, size + 2 * pad as usize);
                 let own = score_at(&win, &sized.whole[t], &sized.whole_idx, size, dx, dy);
                 assert!(
                     own >= ROW_KEEP && !m.another_fits_better(&win, t, own, dx, dy),
@@ -1256,6 +1285,62 @@ mod tests {
             }
             assert!(remembered > 0, "{name}: no row remembered");
             assert_eq!(read(&mut m, &col, (x0, y0)), first, "{name}: read again");
+        }
+    }
+
+    #[test]
+    fn rows_are_followed_when_the_menu_is_tighter_or_looser() {
+        // issue #24: since a game update the rows are 68.3 px apart, not 70, at the same HUD scale, and from the fifth
+        // row the fixed pitch searched them too far down; there a stratagem used once was lost under its cooldown
+        let names = [
+            "Reinforce",
+            "SoS Beacon",
+            "Resupply",
+            "Orbital Laser",
+            "APW-1 Anti-Materiel Rifle",
+            "LIFT-182 Warp Pack",
+            "A/G-16 Gatling Sentry",
+        ];
+        let code = |m: &Matcher, n: &str| m.catalog[idx(m, n)].code.clone();
+        // read ready, then with two of the loadout used
+        for (pitch, cooling) in [68.3, 71.5].into_iter().flat_map(|p| [(p, vec![]), (p, vec![4, 5])]) {
+            let mut m = matcher();
+            if !cooling.is_empty() {
+                // the slots are known from before the stratagems were used, as after landing
+                let (x0, y0, x1, y1) = menu_box(2560, 1440, 1.0);
+                let mut ready = Img::new(x1 - x0, y1 - y0);
+                ready.px.iter_mut().for_each(|v| *v = 30.0);
+                for (k, n) in names.iter().enumerate() {
+                    draw_row_at(&m, &mut ready, (x0, y0), ROW0_Y + pitch * k as f64, idx(&m, n), &code(&m, n));
+                }
+                m.read_rows(&ready, 1440, (x0, y0), 1.0);
+            }
+            let (x0, y0, x1, y1) = menu_box(2560, 1440, 1.0);
+            let mut col = Img::new(x1 - x0, y1 - y0);
+            col.px.iter_mut().for_each(|v| *v = 30.0);
+            for (k, n) in names.iter().enumerate() {
+                let top = (ROW0_Y + pitch * k as f64).round();
+                if cooling.contains(&k) {
+                    draw_row_at(&m, &mut col, (x0, y0), top, idx(&m, n), "word_cooldown");
+                    paste(&mut col, &on_screen_fill(&m.raw[idx(&m, n)].resize_area(57, 57), 30, false), REF_X, top, (x0, y0));
+                } else {
+                    draw_row_at(&m, &mut col, (x0, y0), top, idx(&m, n), &code(&m, n));
+                }
+            }
+            let rows = m.read_rows(&col, 1440, (x0, y0), 1.0);
+            let got: Vec<(usize, &str, Status)> = rows.iter().map(|r| (r.slot, m.catalog[r.index].name.as_str(), r.status)).collect();
+            let want: Vec<(usize, &str, Status)> = names
+                .iter()
+                .enumerate()
+                .map(|(k, &n)| (k, n, if cooling.contains(&k) { Status::Cooldown } else { Status::Ready }))
+                .collect();
+            assert_eq!(got, want, "pitch {pitch}");
+            for r in rows.iter().filter(|r| cooling.contains(&r.slot)) {
+                assert!(r.fill_bottom > 0.3, "pitch {pitch}, slot {}: fill {}", r.slot, r.fill_bottom);
+            }
+            for (k, n) in names.iter().enumerate().skip(1).filter(|(k, _)| !cooling.contains(k)) {
+                assert_eq!(m.slot_code(&col, 1440, (x0, y0), 1.0, k), code(&m, n), "pitch {pitch}, slot {k}");
+            }
         }
     }
 
