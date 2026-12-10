@@ -7,6 +7,7 @@ What changed in each version of the plugin, newest first. The versions follow [s
 ### Fixed
 
 - **The stratagem menu opening and closing by itself in a mission.** When the plugin couldn't read the menu at the start of a mission, every death camera or map check started its tries over, so the menu kept flicking open and shut during the fight. The tries now run once per mission, as intended.
+- **The menu closing while you enter a code.** The plugin's own read of the menu could press the menu key while you held it, and its release closed your menu mid-code. It now reads a menu you have open as it is, and waits while you hold the menu key.
 
 ## [0.6.2] - 2026-12-09
 
