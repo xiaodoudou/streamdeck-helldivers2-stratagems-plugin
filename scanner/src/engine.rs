@@ -2474,7 +2474,9 @@ mod tests {
             assert_eq!((col.w, col.h), (x1 - x0, y1 - y0));
             e.matcher.read_rows(&col, 1440, (x0, y0), 1.0)
         };
+        // both read before any is fed: a read takes over a second in a slow test build, and time counts once fed
         let open = read(&mut e, "menu_open");
+        let closed = read(&mut e, "menu_closed");
         let fed = Instant::now(); // the timers are read from here on
         feed_n(&mut e, &open, 2);
         assert_eq!(
@@ -2485,7 +2487,6 @@ mod tests {
         use Status::*;
         assert_eq!(statuses, [Ready, Ready, Ready, Active, Cooldown, Cooldown, Ready]);
         // the menu closes: the closed HUD only lists Reinforce, and the Orbital Laser (impact) drops out
-        let closed = read(&mut e, "menu_closed");
         feed(&mut e, &closed);
         assert_eq!(view(&e, 3).status, Active);
         assert_eq!(view(&e, 0).status, Ready, "a row without a status line keeps its status");
