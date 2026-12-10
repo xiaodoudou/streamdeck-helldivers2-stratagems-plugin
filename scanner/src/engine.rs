@@ -450,7 +450,7 @@ pub enum GameState {
 const HUD_GRACE: Duration = Duration::from_secs(3); // loading flickers and menus hide the HUD briefly
 // Without the HUD this long, the mission is over: forget the loadout. Long enough to survive a map
 // check or a death camera, which also hide it.
-const LOBBY_RESET: Duration = Duration::from_secs(10);
+pub const LOBBY_RESET: Duration = Duration::from_secs(10);
 // After the loadout screen, a mission is expected this long: the next stratagem HUD is that mission starting.
 const MISSION_EXPECTED: Duration = Duration::from_secs(300);
 const SCALE_PERIOD: Duration = Duration::from_secs(1); // how often to look for the HUD at other scales while none is read
@@ -1099,9 +1099,9 @@ impl Engine {
         changed
     }
 
-    /// Open the menu if it is closed, read it, and put the menu back as it was. The menu stays open only until it
-    /// has settled on screen (see read_open_menu), and the plugin presses the menu key again only to close a menu
-    /// it opened, or to reopen one its press closed.
+    /// Open the menu if it is closed, read it, and close it again. The menu stays open only until it has settled on
+    /// screen (see read_open_menu), and the plugin presses the menu key again only to close a menu it opened. A menu
+    /// the player has open, or is opening, is left alone: a press would close it under them, mid-code.
     pub fn scan_menu(&mut self, cfg: &Config) -> Result<bool, String> {
         if Engine::game_focused(cfg).is_none() {
             return Err("game not in focus; the menu key would go to another window".into());
@@ -1110,6 +1110,13 @@ impl Engine {
         let wait = Duration::from_millis(cfg.menu_open_delay_ms + cfg.scan_open_wait_ms);
         let before = self.read(cfg)?;
         self.menu_open_ms = None;
+        if before.len() >= MENU_OPEN_ROWS {
+            self.menu_rows = vec![before.len()];
+            return Ok(self.menu_read(&[before]));
+        }
+        if input::held(&cfg.menu_key) {
+            return Err("the player is holding the menu key".into());
+        }
         let reads = if cfg.menu_mode == "hold" {
             input::down(&cfg.menu_key)?;
             let pressed = Instant::now();
@@ -1123,18 +1130,12 @@ impl Engine {
             input::tap(&cfg.menu_key, hold)?;
             let pressed = Instant::now();
             let (mut after, agreed) = self.read_open_menu(cfg, wait)?;
-            let was_open = before.len() >= MENU_OPEN_ROWS;
-            if !was_open && after.len() < MENU_OPEN_ROWS {
+            if after.len() < MENU_OPEN_ROWS {
                 // not open (yet): the game may still be ignoring the key, or be slow to show the menu
                 sleep(MENU_LATE);
                 after = self.read(cfg)?;
             }
-            if was_open && after.len() < before.len() {
-                // it was already open and the tap closed it: reopen, keep the earlier read
-                sleep(Duration::from_millis(100));
-                input::tap(&cfg.menu_key, hold)?;
-                vec![before]
-            } else if !was_open && after.len() >= MENU_OPEN_ROWS {
+            if after.len() >= MENU_OPEN_ROWS {
                 // opened by the tap: close it, and check, as the game has been seen to ignore a closing tap
                 input::tap(&cfg.menu_key, hold)?;
                 self.menu_open_ms = Some(pressed.elapsed().as_millis() as u64);
@@ -2473,7 +2474,9 @@ mod tests {
             assert_eq!((col.w, col.h), (x1 - x0, y1 - y0));
             e.matcher.read_rows(&col, 1440, (x0, y0), 1.0)
         };
+        // both read before any is fed: a read takes over a second in a slow test build, and time counts once fed
         let open = read(&mut e, "menu_open");
+        let closed = read(&mut e, "menu_closed");
         let fed = Instant::now(); // the timers are read from here on
         feed_n(&mut e, &open, 2);
         assert_eq!(
@@ -2484,7 +2487,6 @@ mod tests {
         use Status::*;
         assert_eq!(statuses, [Ready, Ready, Ready, Active, Cooldown, Cooldown, Ready]);
         // the menu closes: the closed HUD only lists Reinforce, and the Orbital Laser (impact) drops out
-        let closed = read(&mut e, "menu_closed");
         feed(&mut e, &closed);
         assert_eq!(view(&e, 3).status, Active);
         assert_eq!(view(&e, 0).status, Ready, "a row without a status line keeps its status");

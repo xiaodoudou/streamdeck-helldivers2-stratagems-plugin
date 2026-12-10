@@ -4,6 +4,19 @@ What changed in each version of the plugin, newest first. The versions follow [s
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-10
+
+### Added
+
+- **Report a bug from the plugin.** Every key's settings panel now ends with a *Report a bug* link, next to *How to use*. It opens a new issue on GitHub with your setup and the telling lines of the log already filled in, and copies the full log, so that pasting it at the end of the issue (Ctrl+V) is all that is left. The Windows account name is taken out of the paths the log holds.
+
+### Fixed
+
+- **The stratagem menu opening and closing by itself in a mission.** When the plugin couldn't read the menu at the start of a mission, every death camera or map check started its tries over, so the menu kept flicking open and shut during the fight. The tries now run once per mission, as intended.
+- **The menu closing while you enter a code.** The plugin's own read of the menu could press the menu key while you held it, and its release closed your menu mid-code. It now reads a menu you have open as it is, and waits while you hold the menu key.
+- **A key showing ready while its stratagem is on its way or cooling down.** In some missions the game draws the rows of the stratagem menu a little closer together. With the menu closed, a stratagem you just called in, or one the mission just gave you such as the Hellbomb, shows on its own under Reinforce, and in those missions the plugin looked for it a few pixels too low: the key went back to ready, or stayed empty, until the menu was opened again. It now looks at both places.
+- **A stratagem lost from its key while it comes in.** With the menu closed, the progress fill the game draws over the icon of a stratagem on its way made the plugin take the icon for scenery and drop it for a few seconds. A row whose status line can be read is now kept.
+
 ## [0.6.2] - 2026-12-09
 
 ### Fixed
@@ -158,7 +171,8 @@ The first version.
 - **A Clear Stratagem Slots key** that empties every slot until the next scan.
 - **Settings on the Scan key**, shared by every key: the scan period, the inputs, the timings, and the game's resolution for when its window can't be measured (the panel shows the size the plugin found).
 
-[Unreleased]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.6.2...dev
+[Unreleased]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.7.0...dev
+[0.7.0]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.6.2...v0.7.0
 [0.6.2]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.5.6...v0.6.0

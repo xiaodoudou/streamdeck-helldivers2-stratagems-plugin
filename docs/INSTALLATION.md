@@ -45,7 +45,7 @@ Other options of the scripts:
 
 ## When something goes wrong
 
-The plugin writes a log next to itself, in `%APPDATA%\Elgato\StreamDeck\Plugins\com.xiaodoudou.helldivers2-stratagems.sdPlugin`: `hd2-plugin.log` for the current run and `hd2-plugin.prev.log` for the one before (a restart replaces the log, so the previous one is kept). It says when the game was found, what was read, and why a key press was refused. Attach both files to an issue when you report a problem.
+The plugin writes a log next to itself, in `%APPDATA%\Elgato\StreamDeck\Plugins\com.xiaodoudou.helldivers2-stratagems.sdPlugin`: `hd2-plugin.log` for the current run and `hd2-plugin.prev.log` for the one before (a restart replaces the log, so the previous one is kept). It says when the game was found, what was read, and why a key press was refused. To report a problem, click **Report a bug** at the bottom of any key's settings panel: it opens a new issue with your setup filled in and copies both logs for you to paste, as the [README](../README.md#reporting-a-bug) explains. Without the link, attach both files to the issue.
 
 - **The keys stay on the signal icon.** Check that the game shows the stratagem panel in the top-left corner and that nothing covers it, and see [the limits](USAGE.md#limits).
 - **A key shows a warning triangle.** The game wasn't the window in front, the stratagem wasn't ready, or the slot is empty. The log says which.

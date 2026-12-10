@@ -4,9 +4,10 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE,
-    MAPVK_VK_TO_VSC, MOUSE_EVENT_FLAGS, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP,
-    MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, MOUSEINPUT, MapVirtualKeyW, SendInput, VIRTUAL_KEY,
+    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
+    KEYEVENTF_SCANCODE, MAPVK_VK_TO_VSC, MOUSE_EVENT_FLAGS, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN,
+    MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, MOUSEINPUT, MapVirtualKeyW,
+    SendInput, VIRTUAL_KEY,
 };
 
 /// name -> (virtual key, extended)
@@ -58,6 +59,22 @@ fn mouse(name: &str) -> Option<(MOUSE_EVENT_FLAGS, MOUSE_EVENT_FLAGS, u32)> {
         "mouse5" => (MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, 2),
         _ => return None,
     })
+}
+
+/// Whether the key or button is down now, pressed by the player or sent by anyone else.
+pub fn held(name: &str) -> bool {
+    let code = match name {
+        "mouse1" => 0x01,
+        "mouse2" => 0x02,
+        "mouse3" => 0x04,
+        "mouse4" => 0x05,
+        "mouse5" => 0x06,
+        _ => match vk(name) {
+            Some((code, _)) => code,
+            None => return false,
+        },
+    };
+    unsafe { GetAsyncKeyState(code as i32) as u16 & 0x8000 != 0 }
 }
 
 pub fn valid(name: &str) -> bool {

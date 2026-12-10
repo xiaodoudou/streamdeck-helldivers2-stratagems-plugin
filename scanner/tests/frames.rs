@@ -441,6 +441,38 @@ fn badges_read_as_their_numbers() {
     );
 }
 
+/// Closed-HUD notices at the game's HUD Scale 1.0 (the frames above are at 0.9), their icon under the progress fill:
+/// (frame, status, timer). Cropped by make_notice_fixtures.
+const NOTICES: &[(&str, Status, Option<u32>)] = &[
+    ("closed_inbound", Active, Some(5)),      // "Inbound T-00:05", a band of fill at the icon's top
+    ("closed_inbound_dusk", Active, Some(5)), // the same over a dim scene
+    ("closed_cooldown", Cooldown, Some(213)), // "Cooldown T-03:33", the icon whitened whole
+];
+/// The same in a mission where the game draws the rows at its tighter pitch, the notice eleven pixels above where the
+/// wider one puts it: columns the plugin captured itself, with no full frame to crop them from.
+const TIGHT_NOTICES: &[(&str, Status, Option<u32>)] = &[
+    ("closed_activating_tight", Active, None), // "Activating"
+    ("closed_inbound_tight", Active, Some(4)), // "Inbound T-00:04"
+];
+const NOTICE_SCALE: f64 = 1.0 / hd_scanner::curve::GAME_SCALE_AT_ONE;
+
+/// A notice alone on the closed HUD, after the gap the ready stratagems leave, is read with its icon under the fill
+/// (the fill costs the icon the score a lone row needs, and the status line vouches for it) and at either pitch.
+#[test]
+fn a_notice_under_the_progress_fill_is_read_after_a_gap() {
+    let mut m = Matcher::load(&Data::Dir(data_dir())).expect("catalog");
+    let (x0, y0, _, _) = column_box(FRAME_W, FRAME_H, NOTICE_SCALE);
+    for &(name, status, timer) in NOTICES.iter().chain(TIGHT_NOTICES) {
+        let col = Img::load_png(&fixture_path(name)).expect(name);
+        m.reset();
+        let rows = m.read_rows(&col, FRAME_H, (x0, y0), NOTICE_SCALE);
+        let got: Vec<_> = rows.iter().map(|r| (r.slot, m.catalog[r.index].name.as_str(), r.sure, r.status, r.timer)).collect();
+        assert_eq!(got.len(), 2, "{name}: {got:?}");
+        assert_eq!((got[0].0, got[0].1), (0, REINFORCE), "{name}");
+        assert_eq!(got[1], (6, "Orbital Napalm Barrage", true, status, timer), "{name}");
+    }
+}
+
 /// While the Super Destroyer is away, the game greys out every stratagem it delivers and their status line reads
 /// "Super Destroyer Unavailable": they are unavailable, not as they were before (the Laser Cannon stayed ready).
 #[test]
@@ -512,6 +544,21 @@ fn save_png(img: &Img, path: &Path) {
     enc.set_depth(png::BitDepth::Eight);
     enc.set_compression(png::Compression::High);
     enc.write_header().expect("png header").write_image_data(&bytes).expect("png data");
+}
+
+/// Crops data/samples/<name>.png to the icon column at NOTICE_SCALE into tests/fixtures/<name>.png for NOTICES.
+/// Run: cargo test --test frames -- --ignored --nocapture make_notice_fixtures
+#[test]
+#[ignore = "generator: needs data/samples (full screenshots, not in git); rebuilds tests/fixtures"]
+fn make_notice_fixtures() {
+    let (x0, y0, x1, y1) = column_box(FRAME_W, FRAME_H, NOTICE_SCALE);
+    for &(name, ..) in NOTICES {
+        let frame = Img::load_png(&data_dir().join("samples").join(format!("{name}.png"))).expect(name);
+        assert_eq!((frame.w, frame.h), (FRAME_W, FRAME_H), "{name}");
+        let out = fixture_path(name);
+        save_png(&frame.crop(x0 as isize, y0 as isize, x1 - x0, y1 - y0), &out);
+        println!("{name}: {} bytes", std::fs::metadata(&out).unwrap().len());
+    }
 }
 
 /// Crops data/samples/<name>.png to the icon column into tests/fixtures/<name>.png for every frame
