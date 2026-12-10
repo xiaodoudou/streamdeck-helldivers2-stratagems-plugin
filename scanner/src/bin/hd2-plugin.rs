@@ -970,6 +970,7 @@ fn scan_thread(
     let mut last_scale = None;
     let mut last_hud = None;
     let (mut mission_since, mut menu_tries, mut menu_tried): (Option<Instant>, u32, Option<Instant>) = (None, 0, None);
+    let mut left_mission: Option<Instant> = None; // when the HUD last went away (see new_mission)
     let mut expected = false; // the mission under way was expected from the loadout screen
     let mut menu_skip: Option<String> = None; // why the last mission-start menu read was refused, logged once
     let (mut beat, mut scans, mut focused) = (Instant::now(), 0u32, 0u32);
@@ -1070,8 +1071,10 @@ fn scan_thread(
             last_err = err;
         }
         if was_state != Some(state) {
-            if state == GameState::Mission {
+            if state == GameState::Mission && new_mission(left_mission) {
                 (mission_since, menu_tries, menu_tried, menu_skip, expected) = (Some(Instant::now()), 0, None, None, coming);
+            } else if was_state == Some(GameState::Mission) {
+                left_mission = Some(Instant::now());
             }
             log(format!(
                 "game state {state:?}{}",
@@ -1139,6 +1142,12 @@ fn scan_thread(
         }
         wake.sleep(Duration::from_secs_f64(c.scan_period), t.elapsed());
     }
+}
+
+/// Whether the HUD coming back starts a new mission, with its own menu tries. A death camera, the map or another
+/// window hide the HUD within one mission; only an absence the engine takes for the mission's end counts.
+fn new_mission(left: Option<Instant>) -> bool {
+    left.is_none_or(|t| t.elapsed() >= engine::LOBBY_RESET)
 }
 
 /// A development aid for demo videos: with a file named `record-keys` beside the exe, every image and title sent to a
@@ -1573,6 +1582,14 @@ mod tests {
 
     fn sv(index: usize, status: Status, fill: f32, badge: Option<Badge>) -> SlotView {
         SlotView { index, status, fill, badge, ready: None, code: None, prefilled: false }
+    }
+
+    #[test]
+    fn a_short_hud_gap_keeps_the_mission_and_its_menu_tries() {
+        assert!(new_mission(None), "the first HUD seen");
+        assert!(!new_mission(Some(Instant::now())), "a death camera or the map");
+        assert!(!new_mission(Some(Instant::now() - engine::LOBBY_RESET + Duration::from_secs(1))));
+        assert!(new_mission(Some(Instant::now() - engine::LOBBY_RESET)), "the mission ended");
     }
 
     fn plugin(loadout: Loadout) -> Plugin {

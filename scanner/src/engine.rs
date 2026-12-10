@@ -450,7 +450,7 @@ pub enum GameState {
 const HUD_GRACE: Duration = Duration::from_secs(3); // loading flickers and menus hide the HUD briefly
 // Without the HUD this long, the mission is over: forget the loadout. Long enough to survive a map
 // check or a death camera, which also hide it.
-const LOBBY_RESET: Duration = Duration::from_secs(10);
+pub const LOBBY_RESET: Duration = Duration::from_secs(10);
 // After the loadout screen, a mission is expected this long: the next stratagem HUD is that mission starting.
 const MISSION_EXPECTED: Duration = Duration::from_secs(300);
 const SCALE_PERIOD: Duration = Duration::from_secs(1); // how often to look for the HUD at other scales while none is read
