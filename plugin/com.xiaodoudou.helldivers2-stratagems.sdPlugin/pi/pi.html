@@ -17,6 +17,7 @@
   #msg { min-height:16px; margin:8px 0 0; color:#999; font-size:12px; }
   #msg.err, .hint.err { color:#ff6b5e; }
   a { color:#ffe710; cursor:pointer; text-decoration:none; }
+  #bug { margin-left:10px; }
 </style>
 </head>
 <body>
@@ -80,7 +81,7 @@
 <div class="row"><label for="key_delay_ms">Delay between keys</label><input id="key_delay_ms" type="number" min="0" max="500" step="5"></div>
 
 <div id="msg"></div>
-<div class="hint">Changes are saved as you make them. <a id="help">How to use</a></div>
+<div class="hint">Changes are saved as you make them. <a id="help">How to use</a> <a id="bug">Report a bug</a></div>
 </div>
 
 <script>
@@ -100,7 +101,7 @@ const SPECIAL = { ControlLeft: 'lctrl', ControlRight: 'rctrl', ShiftLeft: 'lshif
   ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Home: 'home', End: 'end', PageUp: 'pageup', PageDown: 'pagedown',
   Insert: 'insert', Delete: 'delete', Space: 'space', Tab: 'tab', Enter: 'enter', CapsLock: 'capslock', Escape: 'escape' };
 
-let ws, ctx, settings = {}, listening = null, taken = null, msgTimer = null;
+let ws, ctx, act, settings = {}, listening = null, taken = null, msgTimer = null;
 // the game's HUD curve slider goes from 0 to 1 by 0.1
 for (let i = 0; i <= 10; i++) $('hud_curve').add(new Option((i / 10).toFixed(1), String(i / 10)));
 const sel = $('slot');
@@ -303,10 +304,33 @@ function saveSlot() {
 sel.onchange = saveSlot;
 $('show_name').onchange = saveSlot;
 $('help').onclick = () => ws.send(JSON.stringify({ event: 'openUrl', payload: { url: HELP } }));
+// the plugin answers with the link of a new issue, filled in, and the logs to paste into it
+$('bug').onclick = () => ws.send(JSON.stringify({ event: 'sendToPlugin', action: act, context: ctx, payload: { report: true } }));
+
+function copy(text) {
+  const t = document.createElement('textarea');
+  t.value = text;
+  document.body.appendChild(t);
+  t.select();
+  let done = false;
+  try { done = document.execCommand('copy'); } catch (e) { /* no clipboard here */ }
+  t.remove();
+  return done;
+}
+
+function report(r) {
+  const copied = copy(r.logs);
+  ws.send(JSON.stringify({ event: 'openUrl', payload: { url: r.url } }));
+  clearTimeout(msgTimer);
+  $('msg').className = copied ? '' : 'err';
+  $('msg').textContent = copied ? 'The log is copied: paste it at the end of the issue (Ctrl+V).'
+    : 'Attach hd2-plugin.log, from the plugin\'s folder, to the issue.';
+}
 
 function connectElgatoStreamDeckSocket(port, uuid, registerEvent, info, actionInfo) {
   ctx = uuid;
   const a = JSON.parse(actionInfo);
+  act = a.action;
   settings = a.payload.settings || {};
   if (a.action === 'com.xiaodoudou.helldivers2-stratagems.slot') {
     $('slotBlock').style.display = 'block';
@@ -337,6 +361,8 @@ function connectElgatoStreamDeckSocket(port, uuid, registerEvent, info, actionIn
     } else if (m.event === 'didReceiveGlobalSettings') {
       global = m.payload.settings || {};
       showConfig();
+    } else if (m.event === 'sendToPropertyInspector' && m.payload && m.payload.report) {
+      report(m.payload.report);
     } else if (m.event === 'sendToPropertyInspector' && m.payload && 'detected' in m.payload) {
       $('detected').textContent = m.payload.detected ? 'Size found: ' + m.payload.detected : 'The size is measured once the game runs.';
       hud = m.payload.hud || null;

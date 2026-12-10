@@ -34,6 +34,16 @@ You need Windows 10 or later, the Stream Deck app 7.1 or later, and Helldivers 2
 
 [docs/USAGE.md](docs/USAGE.md) explains the keys and every setting. To build it yourself, see [docs/INSTALLATION.md](docs/INSTALLATION.md).
 
+## Reporting a bug
+
+Open the settings of any of the plugin's keys in the Stream Deck app and click **Report a bug**, at the bottom of the panel next to *How to use*. Your browser opens a new issue on GitHub with the plugin's version, your setup (resolution, HUD settings, key bindings) and the telling lines of the log already filled in, and the plugin copies its full log.
+
+1. Say what happened at the top of the issue: what you did, what you expected, and what the keys showed.
+2. Click at the end of the issue and press Ctrl+V to paste the full log.
+3. Add a screenshot of the game if the problem is something the keys show wrong, then submit.
+
+Report it right after the problem, before restarting Stream Deck: the log only covers the current run and the one before. The Windows account name is taken out of the paths in the log; read the rest before you submit, as an issue is public.
+
 ## Limits
 
 - The game has to be in English for the keys to show cooldowns: the plugin reads the status words on screen, and only knows the English ones so far. [Other languages](docs/TRANSLATIONS.md) need screenshots, and you can send some.

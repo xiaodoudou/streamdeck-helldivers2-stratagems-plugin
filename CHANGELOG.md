@@ -4,6 +4,10 @@ What changed in each version of the plugin, newest first. The versions follow [s
 
 ## [Unreleased]
 
+### Added
+
+- **Report a bug from the plugin.** Every key's settings panel now ends with a *Report a bug* link, next to *How to use*. It opens a new issue on GitHub with your setup and the telling lines of the log already filled in, and copies the full log, so that pasting it at the end of the issue (Ctrl+V) is all that is left. The Windows account name is taken out of the paths the log holds.
+
 ### Fixed
 
 - **The stratagem menu opening and closing by itself in a mission.** When the plugin couldn't read the menu at the start of a mission, every death camera or map check started its tries over, so the menu kept flicking open and shut during the fight. The tries now run once per mission, as intended.

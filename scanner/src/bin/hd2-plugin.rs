@@ -111,6 +111,79 @@ fn log(msg: impl AsRef<str>) {
     }
 }
 
+const ISSUES: &str = "https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/issues/new";
+/// Log lines a bug report shows in the issue itself; the log as a whole goes through the clipboard.
+const REPORT_LINES: &[&str] = &["game state", "mission start", "calling", "cannot read", "refused", "skipped", "panic", "HUD scale found"];
+/// The lines that tell the setup: the last of each is listed in the report.
+const REPORT_SETUP: &[&str] = &["settings:", "game position", "game HUD settings", "game key bindings"];
+const REPORT_URL: usize = 7000; // GitHub refuses a link much over 8000 characters, and the body travels in it
+const REPORT_LOG: usize = 40_000; // an issue holds 65 536 characters
+const REPORT_PREV_LOG: usize = 12_000;
+
+/// The text with the Windows account's name taken out of its paths.
+fn anonymised(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find("Users\\") {
+        let name = i + "Users".len() + rest[i + "Users".len()..].find(|c| c != '\\').unwrap_or(0);
+        out.push_str(&rest[..name]);
+        out.push_str("user");
+        rest = &rest[name..];
+        rest = &rest[rest.find(['\\', '/', '"', '\n']).unwrap_or(rest.len())..];
+    }
+    out + rest
+}
+
+/// The end of the text, from a line's start, in `max` bytes at most.
+fn tail(text: &str, max: usize) -> &str {
+    if text.len() <= max {
+        return text;
+    }
+    let from = (text.len() - max..text.len()).find(|&i| text.is_char_boundary(i)).unwrap_or(text.len());
+    if text.as_bytes()[from - 1] == b'\n' {
+        return &text[from..];
+    }
+    text[from..].find('\n').map_or("", |i| &text[from + i + 1..])
+}
+
+fn url_encoded(text: &str) -> String {
+    text.bytes().fold(String::new(), |mut out, b| {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+        out
+    })
+}
+
+/// A bug report from this run's log and the one before: the link that opens a new issue with the report filled in,
+/// and the logs themselves, to paste into it (a link is too short for them, and cannot attach a file).
+fn bug_report(version: &str, log: &str, prev: &str) -> (String, String) {
+    let (log, prev) = (anonymised(log), anonymised(prev));
+    let said = |line: &str| line.split_once("] ").map_or(line, |(_, said)| said).chars().take(600).collect::<String>();
+    let setup: Vec<String> =
+        REPORT_SETUP.iter().filter_map(|key| log.lines().rev().find(|l| l.contains(key))).map(|l| format!("- {}", said(l))).collect();
+    let lines: Vec<&str> = log.lines().filter(|l| REPORT_LINES.iter().any(|key| l.contains(key))).collect();
+    let body = |excerpt: usize| {
+        let kept: Vec<String> = lines.iter().rev().take(excerpt).rev().map(|l| l.chars().take(200).collect()).collect();
+        format!(
+            "### What happened\n\n<!-- What you did, what you expected, and what the keys showed. -->\n\n\
+             ### Setup\n\n- Plugin {version}\n{}\n\n### Log excerpt\n\n```text\n{}\n```\n\n\
+             ### Full log\n\n<!-- The full log is in your clipboard: click on this line and press Ctrl+V. -->\n",
+            setup.join("\n"),
+            kept.join("\n")
+        )
+    };
+    let link = |excerpt: usize| format!("{ISSUES}?labels=bug&body={}", url_encoded(&body(excerpt)));
+    let url = (0..=lines.len().min(40)).rev().map(link).find(|url| url.len() <= REPORT_URL).unwrap_or_else(|| link(0));
+    let fold = |name: &str, text: &str| format!("<details><summary>{name}</summary>\n\n```text\n{text}\n```\n\n</details>\n");
+    let mut logs = fold("hd2-plugin.log", tail(log.trim_end(), REPORT_LOG));
+    if !prev.trim().is_empty() {
+        logs += &fold("hd2-plugin.prev.log (the run before)", tail(prev.trim_end(), REPORT_PREV_LOG));
+    }
+    (url, logs)
+}
+
 /// End any other copy still running (a previous launch Stream Deck lost track of, or one under the
 /// plugin's earlier name hd-plugin.exe): the newest wins.
 fn end_older_instances() {
@@ -1307,6 +1380,13 @@ async fn main() {
                             vec![]
                         }
                     }
+                    // "Report a bug" in a key's panel: the panel opens the link and copies the logs
+                    Message::SendToPlugin { action, context, payload } if payload.get("report").is_some() => {
+                        let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap_or_default();
+                        let (url, logs) = bug_report(env!("CARGO_PKG_VERSION"), &read("hd2-plugin.log"), &read("hd2-plugin.prev.log"));
+                        log("bug report asked from the panel");
+                        vec![MessageOut::SendToPropertyInspector { action, context, payload: json!({ "report": { "url": url, "logs": logs } }) }]
+                    }
                     // the Scan key's panel shows the game size the plugin found, next to the size setting
                     // also asked for every two seconds while the panel is open, to follow the game's settings
                     Message::PropertyInspectorDidAppear { action, context, .. } | Message::SendToPlugin { action, context, .. }
@@ -1582,6 +1662,38 @@ mod tests {
 
     fn sv(index: usize, status: Status, fill: f32, badge: Option<Badge>) -> SlotView {
         SlotView { index, status, fill, badge, ready: None, code: None, prefilled: false }
+    }
+
+    #[test]
+    fn a_bug_report_fits_a_link_and_hides_the_account() {
+        let line = |i: usize| {
+            format!("[{i:>9.3}] mission start: the menu did not open (try {i}; rows before and after the menu key: [1, 1]), trying again\n")
+        };
+        let log = format!(
+            "[    0.000] start pid 1 port 2\n[    2.305] settings: Config {{ auto_scan: true }}\n\
+             [    2.400] game position from Some(Window), 2560x1440\n\
+             [    3.000] loadout 1: Reinforce Ready 0%\n\
+             [    4.000] cannot read the game: C:\\Users\\Jane Doe\\AppData and \"C:\\\\Users\\\\Jane Doe\\\\x\"\n{}",
+            (0..200).map(line).collect::<String>()
+        );
+        let (url, logs) = bug_report("1.2.3", &log, "[    0.000] the run before\n");
+        assert!(url.starts_with(ISSUES) && url.len() <= REPORT_URL, "{} characters", url.len());
+        for shown in ["Plugin%201.2.3", "settings%3A%20Config", "game%20position%20from", "try%20199", "Full%20log"] {
+            assert!(url.contains(shown), "{shown} is not in {url}");
+        }
+        assert!(!url.contains("loadout") && !url.contains("try%20100%3B"), "only the latest telling lines");
+        assert!(!url.contains("Jane") && !logs.contains("Jane"), "the account's name stays out");
+        assert!(logs.contains("C:\\Users\\user\\AppData") && logs.contains("C:\\\\Users\\\\user\\\\x"));
+        assert!(logs.contains("loadout 1: Reinforce") && logs.contains("the run before"));
+        assert!(logs.len() <= REPORT_LOG + REPORT_PREV_LOG + 300);
+    }
+
+    #[test]
+    fn the_tail_of_a_log_starts_on_a_line() {
+        assert_eq!(tail("one\ntwo\nthree", 100), "one\ntwo\nthree");
+        assert_eq!(tail("one\ntwo\nthree", 8), "three");
+        assert_eq!(tail("one\ntwo\nthree", 9), "two\nthree");
+        assert_eq!(tail("é\né", 2), "é");
     }
 
     #[test]
