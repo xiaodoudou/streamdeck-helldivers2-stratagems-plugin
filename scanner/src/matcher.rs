@@ -18,12 +18,13 @@ const BADGE_FRAC: f64 = 0.55; // the use-count badge covers the lower-right of t
 const FRAME_FRAC: f64 = 0.12; // lookalikes share the coloured frame, so identity is scored on the glyph
 const ROW0_Y: f64 = 108.0; // top of the first menu row (Reinforce) at 2560x1440
 const ROW_PITCH: f64 = 70.0; // seen as tight as 68.3 at the same HUD scale (issue #24): rows are followed, see read_rows
+const ROW_PITCH_TIGHT: f64 = 68.3; // the other pitch the game draws the rows at, mission to mission
 const ROW_PAD: f64 = 3.0; // search radius around a row's expected place; at 4, dimmed rows on real frames are lost
 const PITCH_TOL: f64 = 0.04; // share of ROW_PITCH the measured pitch, and a row's drift per slot, may differ by
 const MAX_ROWS: usize = 13; // slots read whatever gaps there are; past them, only a menu that carries on is read
 const MENU_END_GAP: usize = 2; // empty slots in a row past MAX_ROWS that end the menu
 const ROW_MIN: f32 = 0.55; // whole-icon score: real rows, dimmed included, >= 0.69; empty spots <= 0.40
-const ROW_MIN_ISOLATED: f32 = 0.80; // rows after an empty slot are never dimmed (seen >= 0.93)
+const ROW_MIN_ISOLATED: f32 = 0.80; // rows after an empty slot are never dimmed (seen >= 0.93), see read_rows for filled ones
 const ROW_KEEP: f32 = 0.60; // a slot still showing last scan's stratagem skips the ranking
 // Another icon fitting a remembered slot this much better takes it. On captures no other icon beats the right one
 // by more than 0.00, even fully covered; a clean icon leads its nearest lookalike by 0.05, most by 0.2 and more.
@@ -262,6 +263,7 @@ pub struct Matcher {
     sized: Option<Sized>,
     last: HashMap<usize, (usize, usize, usize)>, // slot -> (template, dx, dy) of the last sure match
     tops: HashMap<usize, (isize, isize)>,        // slot -> (search window top, icon top) in the last read's column
+    tight: bool,                                 // a lone row was last found at ROW_PITCH_TIGHT
     status: StatusReader,
     lookalikes: Vec<Vec<usize>>, // per stratagem, the others drawn with the same icon
 }
@@ -361,7 +363,18 @@ impl Matcher {
             }
         }
         let status = StatusReader::load(data);
-        Ok(Matcher { catalog, raw, low, low_glyph, sized: None, last: HashMap::new(), tops: HashMap::new(), status, lookalikes })
+        Ok(Matcher {
+            catalog,
+            raw,
+            low,
+            low_glyph,
+            sized: None,
+            last: HashMap::new(),
+            tops: HashMap::new(),
+            tight: false,
+            status,
+            lookalikes,
+        })
     }
 
     pub fn reset(&mut self) {
@@ -412,31 +425,53 @@ impl Matcher {
             if k >= MAX_ROWS && empty >= MENU_END_GAP {
                 break;
             }
-            let y = match (first, anchor) {
-                (Some((fk, fy)), Some((ak, ay))) => {
-                    let step = if ak > fk { (ay - fy) as f64 / (ak - fk) as f64 } else { pitch };
-                    let step = step.clamp(pitch * (1.0 - PITCH_TOL), pitch * (1.0 + PITCH_TOL));
-                    let drift = ((pitch * PITCH_TOL * k as f64).round() as isize).max(pad);
-                    (ay + (step * (k - ak) as f64).round() as isize).clamp(nominal(k) - drift, nominal(k) + drift)
-                }
-                _ => nominal(k),
+            let below = |step: f64, (ak, ay): (usize, isize)| {
+                let step = step.clamp(pitch * (1.0 - PITCH_TOL), pitch * (1.0 + PITCH_TOL));
+                let drift = ((pitch * PITCH_TOL * k as f64).round() as isize).max(pad);
+                (ay + (step * (k - ak) as f64).round() as isize).clamp(nominal(k) - drift, nominal(k) + drift)
             };
-            let win = col.crop(x - pad, y - pad, size + 2 * pad as usize, size + 2 * pad as usize);
-            if win.w < size || win.h < size {
+            // with one sure row there is no pitch to measure (the closed HUD: Reinforce, then a notice slots below),
+            // so the row is looked for at both pitches the game uses, the one that held last time first
+            let places = match (first, anchor) {
+                (Some((fk, fy)), Some((ak, ay))) if ak > fk => vec![below((ay - fy) as f64 / (ak - fk) as f64, (ak, ay))],
+                (Some(_), Some(a)) => {
+                    let (wide, tight) = (below(pitch, a), below(ROW_PITCH_TIGHT * f, a));
+                    if (wide - tight).abs() <= pad {
+                        vec![wide]
+                    } else if self.tight {
+                        vec![tight, wide]
+                    } else {
+                        vec![wide, tight]
+                    }
+                }
+                _ => vec![nominal(k)],
+            };
+            let mut found = None;
+            let mut fits = false;
+            for (n, &y) in places.iter().enumerate() {
+                let win = col.crop(x - pad, y - pad, size + 2 * pad as usize, size + 2 * pad as usize);
+                if win.w < size || win.h < size {
+                    continue;
+                }
+                fits = true;
+                if let Some(hit) = self.found_row(col, &win, k, y - pad, f, origin, gap) {
+                    if places.len() > 1 {
+                        self.tight = (n == 0) == self.tight;
+                    }
+                    found = Some((hit, win, y));
+                    break;
+                }
+            }
+            if !fits {
                 break;
             }
-            match self.classify(&win, k) {
-                // dimmed rows only occur in the open menu, which is unbroken from slot 0; a row after a
-                // gap is a bright notice and must clear a bar scenery cannot (scenery reached 0.60)
-                Some((index, score, sure, dx, dy)) if !gap || score >= ROW_MIN_ISOLATED => {
-                    let icon_y = y - pad + dy as isize;
+            match found {
+                Some(((index, score, sure, dx, dy, icon_y, top, line), win, y)) => {
                     self.tops.insert(k, (y - pad, icon_y));
                     if sure {
                         first.get_or_insert((k, icon_y));
                         anchor = Some((k, icon_y));
                     }
-                    let top = (icon_y + origin.1 as isize) as f64 / f;
-                    let line = self.status.read(col, f, size, top, origin);
                     let (index, sure) = self.resolve_lookalike(col, f, size, top, origin, k, index, sure);
                     let sized = self.sized.as_ref().expect("prepared");
                     let (fill_bottom, fill_top) = fill_profile(&win, dx, dy, &sized.images[index], size);
@@ -450,7 +485,7 @@ impl Matcher {
                     rows.push(Row { index, score, sure, slot: k, status: line.status, fill_bottom, fill_top, badge, timer, code, landed });
                     empty = 0;
                 }
-                _ => {
+                None => {
                     gap = true;
                     empty += 1;
                     self.last.remove(&k);
@@ -458,6 +493,32 @@ impl Matcher {
             }
         }
         rows
+    }
+
+    /// The row of slot `k` in `win`, whose top is at `win_y` in the column, when one is there: (template, score, sure, dx,
+    /// dy, the icon's top, the same in 1440p units, its status line).
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+    fn found_row(
+        &mut self,
+        col: &Img,
+        win: &Img,
+        k: usize,
+        win_y: isize,
+        f: f64,
+        origin: (usize, usize),
+        gap: bool,
+    ) -> Option<(usize, f32, bool, usize, usize, isize, f64, status::Line)> {
+        let size = self.sized.as_ref().expect("prepared").size;
+        // dimmed rows only occur in the open menu, which is unbroken from slot 0; a row after a gap is a notice
+        // and must clear a bar scenery cannot (scenery reached 0.60), or say what it is: the progress fill over
+        // a notice's icon costs it the bar (inbound 0.65, cooling down 0.82), and scenery writes no status
+        self.classify(win, k).and_then(|(index, score, sure, dx, dy)| {
+            let icon_y = win_y + dy as isize;
+            let top = (icon_y + origin.1 as isize) as f64 / f;
+            let line = self.status.read(col, f, size, top, origin);
+            let told = !line.arrows && matches!(line.status, Status::Active | Status::Cooldown);
+            (!gap || score >= ROW_MIN_ISOLATED || told).then_some((index, score, sure, dx, dy, icon_y, top, line))
+        })
     }
 
     /// The HUD scale, from where Reinforce sits in the first row: one pixel off costs most of the score, so every size
