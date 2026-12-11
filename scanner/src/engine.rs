@@ -453,6 +453,9 @@ const HUD_GRACE: Duration = Duration::from_secs(3); // loading flickers and menu
 pub const LOBBY_RESET: Duration = Duration::from_secs(10);
 // After the loadout screen, a mission is expected this long: the next stratagem HUD is that mission starting.
 const MISSION_EXPECTED: Duration = Duration::from_secs(300);
+// A loadout read on the loadout screen is kept this long with neither that screen nor the HUD in sight: the hellpod
+// and the loading screen last under a minute, and past this the player left the lobby without a mission.
+const CARD_KEPT: Duration = Duration::from_secs(120);
 const SCALE_PERIOD: Duration = Duration::from_secs(1); // how often to look for the HUD at other scales while none is read
 const SCALE_AGREE: f64 = 0.015; // two readings this close are the same HUD scale
 const SETTINGS_PERIOD: Duration = Duration::from_secs(2); // how often to look whether the game's settings file changed
@@ -1045,6 +1048,9 @@ impl Engine {
                 self.forget();
                 return true;
             }
+        } else if !self.slots.is_empty() && self.mission_slots() == 0 && self.card_seen.is_some_and(|t| t.elapsed() > CARD_KEPT) {
+            self.forget();
+            return true;
         }
         self.scan_ms = t.elapsed().as_secs_f64() * 1000.0;
         // the open menu, read the same on confirm_scans scans in a row, lays the slots out as it shows them
@@ -2404,6 +2410,23 @@ mod tests {
         e.last_hud = Some(ago(LOBBY_RESET.as_secs_f32() + 1.0));
         assert!(feed(&mut e, &[]), "the mission is over");
         assert!(e.chosen().is_empty());
+    }
+
+    #[test]
+    fn a_loadout_screen_left_without_a_mission_is_forgotten() {
+        let mut e = engine();
+        let c = card(&e, &["Reinforce", "SoS Beacon", "Resupply", "Orbital Laser", "LIFT-182 Warp Pack"]);
+        e.take_card(Some(c.clone()));
+        e.take_card(Some(c));
+        e.take_card(None);
+        // the hellpod and the loading screen show neither the card nor the HUD: the loadout stays through them
+        e.card_seen = Some(ago(CARD_KEPT.as_secs_f32() - 5.0));
+        assert!(!feed(&mut e, &[]));
+        assert_eq!(e.loadout().len(), 5);
+        // longer than any drop: the player went back to the ship
+        e.card_seen = Some(ago(CARD_KEPT.as_secs_f32() + 1.0));
+        assert!(feed(&mut e, &[]), "the keys change");
+        assert!(e.loadout().is_empty() && e.chosen().is_empty());
     }
 
     #[test]
