@@ -4,6 +4,10 @@ What changed in each version of the plugin, newest first. The versions follow [s
 
 ## [Unreleased]
 
+### Fixed
+
+- **Nothing read at all since 0.7.1 on some setups.** 0.7.1 reads the game's own window when the screen doesn't seem to show its stratagem panel. On some PCs Windows reports something on top of a game that is in plain view, and the window's picture then holds nothing to read, so no key filled in, even with the menu open. When that picture reads nothing, the plugin now checks the screen, and if the screen shows the stratagems it sticks to the screen for a minute. The log says which one it read from.
+
 ## [0.7.1] - 2026-12-11
 
 ### Fixed

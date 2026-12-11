@@ -298,7 +298,11 @@ pub enum Captured {
     Screen,
     Window,         // the screen doesn't show the region: off a monitor, or under another window
     ScreenFallback, // the same, but the window gave no picture
+    ScreenOverWindow, // the same, but the window's picture lately read nothing where the screen did
 }
+
+// how long the screen is used after the window's picture read nothing where the screen did (a stale or wrong picture)
+const WINDOW_DISTRUST: Duration = Duration::from_secs(60);
 
 /// Whether the screen shows the region (screen coordinates) of the game window `hwnd`: every sampled point is on a
 /// monitor and topped by the game. A few microseconds; a click-through overlay doesn't count as covering it.
@@ -319,6 +323,7 @@ pub struct Grabber {
     h: i32,
     buf: Vec<u8>,
     pub captured: Captured, // what the last grab_game read
+    window_distrusted: Option<Instant>,
 }
 
 // The DCs are only ever used from the thread that owns the Grabber.
@@ -344,6 +349,7 @@ impl Grabber {
                 h: 0,
                 buf: Vec::new(),
                 captured: Captured::Screen,
+                window_distrusted: None,
             }
         }
     }
@@ -355,13 +361,26 @@ impl Grabber {
         let hwnd = HWND(g.hwnd as *mut _);
         self.captured = Captured::Screen;
         if g.hwnd != 0 && !screen_shows(hwnd, sx, sy, w as i32, h as i32) {
-            if let Some(img) = self.print(hwnd, (x + w) as i32, (y + h) as i32) {
+            if self.window_distrusted.is_some_and(|t| t.elapsed() < WINDOW_DISTRUST) {
+                self.captured = Captured::ScreenOverWindow;
+            } else if let Some(img) = self.print(hwnd, (x + w) as i32, (y + h) as i32) {
                 self.captured = Captured::Window;
                 return Ok(img.crop(x as isize, y as isize, w, h));
+            } else {
+                self.captured = Captured::ScreenFallback;
             }
-            self.captured = Captured::ScreenFallback;
         }
         self.grab(sx, sy, w as i32, h as i32)
+    }
+
+    /// The same region of the game, from the screen whatever covers it.
+    pub fn grab_game_screen(&mut self, g: &GameWindow, x: usize, y: usize, w: usize, h: usize) -> Result<Img, String> {
+        self.grab(g.x + x as i32, g.y + y as i32, w as i32, h as i32)
+    }
+
+    /// The window's picture read nothing where the screen's did: use the screen for a while.
+    pub fn distrust_window(&mut self) {
+        self.window_distrusted = Some(Instant::now());
     }
 
     /// The top-left w x h of the window's client area. PrintWindow ignores the DC's origin: it always draws from the
