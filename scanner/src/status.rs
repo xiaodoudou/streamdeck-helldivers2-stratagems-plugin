@@ -34,6 +34,9 @@ const TIMER_AFTER_INBOUND: f64 = 117.0; // "Inbound T-"
 const DIGIT_CELLS: [f64; 4] = [0.0, 13.0, 31.0, 44.0];
 const DIGIT_MIN: f32 = 0.7; // a digit's correlation, and its lead over the next best digit
 const DIGIT_MARGIN: f32 = 0.03;
+const DIGIT_SMALL: f64 = 0.7; // under this share of the 1440p size, a 0 passes for an 8 by up to 0.04 (720p)
+const DIGIT_MARGIN_SMALL: f32 = 0.05;
+const TIMER_MAX_TENS: u32 = 2; // the longest cooldown is 13 minutes: a higher tens digit is a misread 0
 
 struct Template {
     status: Status,
@@ -183,20 +186,21 @@ impl StatusReader {
 
 /// The timer's seconds, its first digit's cell starting at `first` (capture pixels, placed after where
 /// the word matched): each of the four cells must hold one digit clearly ahead of the others, and the
-/// tens of seconds be 0-5.
+/// tens of seconds be 0-5 and of minutes 0-TIMER_MAX_TENS.
 fn read_timer(col: &Img, f: f64, tpls: &[Template], first: (isize, isize)) -> Option<u32> {
+    let margin = if f < DIGIT_SMALL { DIGIT_MARGIN_SMALL } else { DIGIT_MARGIN };
     let mut d = [0u32; 4];
     for (cell, digit) in DIGIT_CELLS.iter().zip(d.iter_mut()) {
         let x = first.0 + (cell * f).round() as isize;
         let mut scores: Vec<(f32, u32)> = tpls.iter().filter_map(|t| t.digit.map(|n| (near(col, t, (x, first.1), 1).0, n))).collect();
         scores.sort_by(|a, b| b.0.total_cmp(&a.0));
         let (best, second) = (scores.first()?, scores.get(1).map_or(-1.0, |s| s.0));
-        if best.0 < DIGIT_MIN || best.0 - second < DIGIT_MARGIN {
+        if best.0 < DIGIT_MIN || best.0 - second < margin {
             return None;
         }
         *digit = best.1;
     }
-    (d[2] <= 5).then_some((d[0] * 10 + d[1]) * 60 + d[2] * 10 + d[3])
+    (d[2] <= 5 && d[0] <= TIMER_MAX_TENS).then_some((d[0] * 10 + d[1]) * 60 + d[2] * 10 + d[3])
 }
 
 fn slack(f: f64) -> isize {
@@ -421,7 +425,7 @@ mod tests {
         for (word, after, status) in
             [("word_cooldown", TIMER_AFTER_COOLDOWN, Status::Cooldown), ("word_inbound", TIMER_AFTER_INBOUND, Status::Active)]
         {
-            for (shown, secs) in [("04:50", 290), ("00:07", 7), ("12:34", 754), ("09:59", 599), ("00:00", 0), ("38:16", 2296)] {
+            for (shown, secs) in [("04:50", 290), ("00:07", 7), ("12:34", 754), ("09:59", 599), ("00:00", 0), ("28:16", 1696)] {
                 for f in [1.0, 0.75, 1.5] {
                     for dx in [0.0, 2.0] {
                         let mut r = reader();
@@ -446,6 +450,8 @@ mod tests {
         assert_eq!(read("word_cooldown", TIMER_AFTER_COOLDOWN, "    ").timer, None, "the word alone");
         assert_eq!(read("word_cooldown", TIMER_AFTER_COOLDOWN, "04: 0").timer, None, "a digit missing");
         assert_eq!(read("word_cooldown", TIMER_AFTER_COOLDOWN, "04:70").timer, None, "70 seconds is no time");
+        assert_eq!(read("word_cooldown", TIMER_AFTER_COOLDOWN, "81:11").timer, None, "no cooldown lasts 81 minutes");
+        assert_eq!(read("word_cooldown", TIMER_AFTER_COOLDOWN, "29:59").timer, Some(1799));
         for word in ["word_ready", "word_impact", "word_activating", "word_unavailable"] {
             let got = read(word, TIMER_AFTER_COOLDOWN, "04:50");
             assert!(got.status != Status::Unknown && got.timer.is_none(), "{word}: {got:?}");

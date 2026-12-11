@@ -74,7 +74,7 @@ fn live(data: &Path, secs: f64, period_ms: u64) {
             Some(fg) => {
                 let (x0, y0, x1, y1) = column_box(fg.w, fg.h, 1.0);
                 let t = Instant::now();
-                match grabber.grab(fg.x + x0 as i32, fg.y + y0 as i32, (x1 - x0) as i32, (y1 - y0) as i32) {
+                match grabber.grab_game(&fg, x0, y0, x1 - x0, y1 - y0) {
                     Err(e) => eprintln!("{e}"),
                     Ok(col) => {
                         let g = t.elapsed().as_secs_f64() * 1000.0;

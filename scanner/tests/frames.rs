@@ -546,6 +546,34 @@ fn save_png(img: &Img, path: &Path) {
     enc.write_header().expect("png header").write_image_data(&bytes).expect("png data");
 }
 
+const SMALL: (usize, usize) = (FRAME_W / 2, FRAME_H / 2);
+
+/// At 720p a timer's digits are five pixels wide and a 0 passes for an 8: "Inbound T-00:00" must not read as 8 seconds.
+#[test]
+fn a_small_timer_is_not_misread() {
+    let mut m = Matcher::load(&Data::Dir(data_dir())).expect("catalog");
+    let (x0, y0, _, _) = column_box(SMALL.0, SMALL.1, NOTICE_SCALE);
+    let col = Img::load_png(&fixture_path("closed_inbound_zero_720p")).expect("fixture");
+    let rows = m.read_rows(&col, SMALL.1, (x0, y0), NOTICE_SCALE);
+    let got: Vec<_> = rows.iter().map(|r| (r.slot, m.catalog[r.index].name.as_str(), r.status, r.timer)).collect();
+    assert_eq!(got.len(), 2, "{got:?}");
+    assert_eq!((got[1].0, got[1].1, got[1].2), (6, "Orbital Napalm Barrage", Status::Active), "{got:?}");
+    assert!(got[1].3.is_none_or(|t| t == 0), "{got:?}");
+}
+
+/// Halves data/samples/closed_inbound_zero.png and crops it to the icon column for a_small_timer_is_not_misread.
+/// Run: cargo test --test frames -- --ignored --nocapture make_small_fixture
+#[test]
+#[ignore = "generator: needs data/samples (full screenshots, not in git); rebuilds tests/fixtures"]
+fn make_small_fixture() {
+    let frame = Img::load_png(&data_dir().join("samples/closed_inbound_zero.png")).expect("sample");
+    assert_eq!((frame.w, frame.h), (FRAME_W, FRAME_H));
+    let (x0, y0, x1, y1) = column_box(SMALL.0, SMALL.1, NOTICE_SCALE);
+    let mut small = frame.resize_area(SMALL.0, SMALL.1);
+    small.px.iter_mut().for_each(|p| *p = p.round());
+    save_png(&small.crop(x0 as isize, y0 as isize, x1 - x0, y1 - y0), &fixture_path("closed_inbound_zero_720p"));
+}
+
 /// Crops data/samples/<name>.png to the icon column at NOTICE_SCALE into tests/fixtures/<name>.png for NOTICES.
 /// Run: cargo test --test frames -- --ignored --nocapture make_notice_fixtures
 #[test]

@@ -1039,7 +1039,7 @@ fn scan_thread(
     let (mut keys_read, mut last_keys): (Option<Instant>, Option<Option<hd_scanner::game_settings::GameKeys>>) = (None, None);
     let mut last: Loadout = Vec::new();
     let (mut last_err, mut was_state): (Option<String>, Option<GameState>) = (None, None);
-    let mut last_source = (None, None);
+    let mut last_source = (None, None, None);
     let mut last_scale = None;
     let mut last_hud = None;
     let (mut mission_since, mut menu_tries, mut menu_tried): (Option<Instant>, u32, Option<Instant>) = (None, 0, None);
@@ -1114,11 +1114,12 @@ fn scan_thread(
                     Err(_) => log("loadout screen read panicked; carrying on"),
                 }
             }
-            if (e.source, e.measured) != last_source {
+            if (e.source, e.measured, e.read_from) != last_source {
                 let size = e.measured.map_or(String::new(), |(w, h)| format!(", {w}x{h}"));
                 let set = c.game_size().map_or(String::new(), |(w, h)| format!(" (Game resolution set to {w}x{h})"));
-                log(format!("game position from {:?}{size}{set}", e.source));
-                last_source = (e.source, e.measured);
+                let from = e.read_from.map_or(String::new(), |f| format!(", read from {f}"));
+                log(format!("game position from {:?}{size}{set}{from}", e.source));
+                last_source = (e.source, e.measured, e.read_from);
             }
             if e.game_hud() != last_hud {
                 if let Some(h) = e.game_hud() {
