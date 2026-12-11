@@ -1039,7 +1039,7 @@ fn scan_thread(
     let (mut keys_read, mut last_keys): (Option<Instant>, Option<Option<hd_scanner::game_settings::GameKeys>>) = (None, None);
     let mut last: Loadout = Vec::new();
     let (mut last_err, mut was_state): (Option<String>, Option<GameState>) = (None, None);
-    let mut last_source = (None, None, None);
+    let mut last_source: (_, _, _, Option<String>) = (None, None, None, None);
     let mut last_scale = None;
     let mut last_hud = None;
     let (mut mission_since, mut menu_tries, mut menu_tried): (Option<Instant>, u32, Option<Instant>) = (None, 0, None);
@@ -1096,7 +1096,7 @@ fn scan_thread(
             wake.sleep(GAME_POLL, t.elapsed());
             continue;
         }
-        let (l, chosen, ms, err, state, mission, coming) = {
+        let (l, chosen, ms, err, state, mission, coming, rows_read) = {
             let mut e = engine.lock().unwrap_or_else(|p| p.into_inner());
             if c.auto_scan {
                 if std::panic::catch_unwind(AssertUnwindSafe(|| e.scan(&c))).is_err() {
@@ -1114,12 +1114,13 @@ fn scan_thread(
                     Err(_) => log("loadout screen read panicked; carrying on"),
                 }
             }
-            if (e.source, e.measured, e.read_from) != last_source {
+            if (e.source, e.measured, e.read_from, &e.hidden_by) != (last_source.0, last_source.1, last_source.2, &last_source.3) {
                 let size = e.measured.map_or(String::new(), |(w, h)| format!(", {w}x{h}"));
                 let set = c.game_size().map_or(String::new(), |(w, h)| format!(" (Game resolution set to {w}x{h})"));
                 let from = e.read_from.map_or(String::new(), |f| format!(", read from {f}"));
-                log(format!("game position from {:?}{size}{set}{from}", e.source));
-                last_source = (e.source, e.measured, e.read_from);
+                let hidden = e.hidden_by.as_ref().map_or(String::new(), |h| format!("; on screen, {h}"));
+                log(format!("game position from {:?}{size}{set}{from}{hidden}", e.source));
+                last_source = (e.source, e.measured, e.read_from, e.hidden_by.clone());
             }
             if e.game_hud() != last_hud {
                 if let Some(h) = e.game_hud() {
@@ -1135,7 +1136,7 @@ fn scan_thread(
                 }
                 last_scale = e.hud_scale;
             }
-            (e.loadout(), e.chosen(), e.scan_ms, e.last_error.clone(), e.game_state(), e.mission_slots(), e.mission_expected())
+            (e.loadout(), e.chosen(), e.scan_ms, e.last_error.clone(), e.game_state(), e.mission_slots(), e.mission_expected(), e.last_rows)
         };
         if err != last_err {
             match &err {
@@ -1211,7 +1212,10 @@ fn scan_thread(
             last = l;
         }
         if beat.elapsed() >= Duration::from_secs(10) {
-            log(format!("heartbeat: {scans} scans, {focused} with the game window visible, last scan {ms:.1} ms"));
+            let rows = rows_read.map_or(String::new(), |(n, s)| {
+                format!(", {n} rows read at game HUD scale {:.2}", s * hd_scanner::curve::GAME_SCALE_AT_ONE)
+            });
+            log(format!("heartbeat: {scans} scans, {focused} with the game window visible, last scan {ms:.1} ms{rows}"));
             (beat, scans, focused) = (Instant::now(), 0, 0);
         }
         wake.sleep(Duration::from_secs_f64(c.scan_period), t.elapsed());

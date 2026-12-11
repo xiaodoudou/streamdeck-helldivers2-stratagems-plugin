@@ -13,12 +13,13 @@ use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PW_CLIENTONLY, PrintWindo
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
+use windows::Win32::System::Threading::{OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GA_ROOT, GetAncestor, GetClientRect, GetForegroundWindow, GetSystemMetrics, GetWindowThreadProcessId, IsIconic, IsWindow,
-    IsWindowVisible, SM_CXSCREEN, SM_CYSCREEN, WindowFromPoint,
+    EnumWindows, GA_ROOT, GetAncestor, GetClassNameW, GetClientRect, GetForegroundWindow, GetSystemMetrics, GetWindowThreadProcessId,
+    IsIconic, IsWindow, IsWindowVisible, SM_CXSCREEN, SM_CYSCREEN, WindowFromPoint,
 };
-use windows::core::BOOL;
+use windows::core::{BOOL, PWSTR};
 
 use crate::img::Img;
 
@@ -296,17 +297,46 @@ const PW_RENDERFULLCONTENT: u32 = 2;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Captured {
     Screen,
-    Window,         // the screen doesn't show the region: off a monitor, or under another window
-    ScreenFallback, // the same, but the window gave no picture
+    Window,           // the screen doesn't show the region: off a monitor, or under another window
+    ScreenFallback,   // the same, but the window gave no picture
+    ScreenOverWindow, // the same, but the window's picture lately read nothing where the screen did
 }
 
-/// Whether the screen shows the region (screen coordinates) of the game window `hwnd`: every sampled point is on a
-/// monitor and topped by the game. A few microseconds; a click-through overlay doesn't count as covering it.
-fn screen_shows(hwnd: HWND, x: i32, y: i32, w: i32, h: i32) -> bool {
+// how long the screen is used after the window's picture read nothing where the screen did (a stale or wrong picture)
+const WINDOW_DISTRUST: Duration = Duration::from_secs(60);
+
+/// Why the screen doesn't show the region (screen coordinates) of the game window `hwnd`, None when every sampled point
+/// is on a monitor and topped by the game. A few microseconds; a click-through overlay doesn't count as covering it.
+fn screen_hides(hwnd: HWND, x: i32, y: i32, w: i32, h: i32) -> Option<String> {
     let (xs, ys) = ([x, x + w / 2, x + w - 1], [y, y + h / 2, y + h - 1]);
-    xs.iter()
-        .flat_map(|&px| ys.iter().map(move |&py| POINT { x: px, y: py }))
-        .all(|pt| unsafe { !MonitorFromPoint(pt, MONITOR_DEFAULTTONULL).is_invalid() && GetAncestor(WindowFromPoint(pt), GA_ROOT) == hwnd })
+    xs.iter().flat_map(|&px| ys.iter().map(move |&py| POINT { x: px, y: py })).find_map(|pt| unsafe {
+        if MonitorFromPoint(pt, MONITOR_DEFAULTTONULL).is_invalid() {
+            return Some("part of it is off every monitor".to_string());
+        }
+        let top = GetAncestor(WindowFromPoint(pt), GA_ROOT);
+        (top != hwnd).then(|| format!("{} is over it", describe_window(top)))
+    })
+}
+
+/// A window's class and program, for the log; never its title, which can be private.
+fn describe_window(hwnd: HWND) -> String {
+    unsafe {
+        let mut class = [0u16; 128];
+        let n = GetClassNameW(hwnd, &mut class) as usize;
+        let mut pid = 0;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        let mut exe = String::from("?");
+        if let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+            let mut buf = [0u16; 260];
+            let mut len = buf.len() as u32;
+            if QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).is_ok() {
+                let path = String::from_utf16_lossy(&buf[..len as usize]);
+                exe = path.rsplit('\\').next().unwrap_or(&path).to_string();
+            }
+            let _ = CloseHandle(p);
+        }
+        format!("a window of {exe} (class {})", String::from_utf16_lossy(&class[..n]))
+    }
 }
 
 /// Keeps its GDI objects between grabs; most of a grab's cost is a fixed ~3 ms of BitBlt.
@@ -319,6 +349,8 @@ pub struct Grabber {
     h: i32,
     buf: Vec<u8>,
     pub captured: Captured, // what the last grab_game read
+    window_distrusted: Option<Instant>,
+    pub hidden_by: Option<String>, // why the screen didn't show the last grab_game's region
 }
 
 // The DCs are only ever used from the thread that owns the Grabber.
@@ -344,6 +376,8 @@ impl Grabber {
                 h: 0,
                 buf: Vec::new(),
                 captured: Captured::Screen,
+                window_distrusted: None,
+                hidden_by: None,
             }
         }
     }
@@ -354,14 +388,28 @@ impl Grabber {
         let (sx, sy) = (g.x + x as i32, g.y + y as i32);
         let hwnd = HWND(g.hwnd as *mut _);
         self.captured = Captured::Screen;
-        if g.hwnd != 0 && !screen_shows(hwnd, sx, sy, w as i32, h as i32) {
-            if let Some(img) = self.print(hwnd, (x + w) as i32, (y + h) as i32) {
+        self.hidden_by = if g.hwnd != 0 { screen_hides(hwnd, sx, sy, w as i32, h as i32) } else { None };
+        if self.hidden_by.is_some() {
+            if self.window_distrusted.is_some_and(|t| t.elapsed() < WINDOW_DISTRUST) {
+                self.captured = Captured::ScreenOverWindow;
+            } else if let Some(img) = self.print(hwnd, (x + w) as i32, (y + h) as i32) {
                 self.captured = Captured::Window;
                 return Ok(img.crop(x as isize, y as isize, w, h));
+            } else {
+                self.captured = Captured::ScreenFallback;
             }
-            self.captured = Captured::ScreenFallback;
         }
         self.grab(sx, sy, w as i32, h as i32)
+    }
+
+    /// The same region of the game, from the screen whatever covers it.
+    pub fn grab_game_screen(&mut self, g: &GameWindow, x: usize, y: usize, w: usize, h: usize) -> Result<Img, String> {
+        self.grab(g.x + x as i32, g.y + y as i32, w as i32, h as i32)
+    }
+
+    /// The window's picture read nothing where the screen's did: use the screen for a while.
+    pub fn distrust_window(&mut self) {
+        self.window_distrusted = Some(Instant::now());
     }
 
     /// The top-left w x h of the window's client area. PrintWindow ignores the DC's origin: it always draws from the

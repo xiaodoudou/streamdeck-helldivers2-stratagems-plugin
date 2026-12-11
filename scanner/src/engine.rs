@@ -428,6 +428,8 @@ pub struct Engine {
     pub source: Option<Source>,           // how the game's position was found in the last scan
     pub measured: Option<(usize, usize)>, // the game's size as found in the last scan, before any size set by hand
     pub read_from: Option<&'static str>,  // what the last scan captured: the game's window or the screen
+    pub hidden_by: Option<String>,        // why the screen didn't show the menu column at the last scan
+    pub last_rows: Option<(usize, f64)>,  // rows the last scan read, and the HUD scale it read at
     last_hud: Option<Instant>,            // last time any stratagem row was on screen
     card: Option<Vec<(usize, bool)>>,     // the loadout card as last read, to be read the same once more
     card_seen: Option<Instant>,           // last time the loadout card was on screen
@@ -435,7 +437,8 @@ pub struct Engine {
     pub hud_scale: Option<f64>,           // the HUD scale found on screen (see note_hud_scale)
     scale_seen: Option<f64>,              // the last single reading of it, waiting to be read again
     scale_tried: Option<Instant>,
-    settings: Watcher, // the game's own HUD settings
+    screen_tried: Option<Instant>, // when the screen was last compared with a window picture that read nothing
+    settings: Watcher,             // the game's own HUD settings
     settings_read: Option<Instant>,
     flattener: Option<Flattener>, // the last curved column's sampling, kept while the warp and box stay
 }
@@ -458,6 +461,7 @@ const MISSION_EXPECTED: Duration = Duration::from_secs(300);
 // and the loading screen last under a minute, and past this the player left the lobby without a mission.
 const CARD_KEPT: Duration = Duration::from_secs(120);
 const SCALE_PERIOD: Duration = Duration::from_secs(1); // how often to look for the HUD at other scales while none is read
+const SCREEN_CHECK_PERIOD: Duration = Duration::from_secs(1); // how often the screen is compared with a window picture reading nothing
 const SCALE_AGREE: f64 = 0.015; // two readings this close are the same HUD scale
 const SETTINGS_PERIOD: Duration = Duration::from_secs(2); // how often to look whether the game's settings file changed
 
@@ -480,6 +484,8 @@ impl Engine {
             source: None,
             measured: None,
             read_from: None,
+            hidden_by: None,
+            last_rows: None,
             last_hud: None,
             card: None,
             card_seen: None,
@@ -487,6 +493,7 @@ impl Engine {
             hud_scale: None,
             scale_seen: None,
             scale_tried: None,
+            screen_tried: None,
             settings: Watcher::default(),
             settings_read: None,
             flattener: None,
@@ -651,28 +658,31 @@ impl Engine {
             (fg.w, fg.h) = (w, h);
         }
         let scale = self.icon_scale(cfg);
+        let curve = self.hud_curve(cfg);
         let flat = menu_box(fg.w, fg.h, scale);
-        let col = match Warp::new(scale, self.hud_curve(cfg), fg.h) {
-            None => {
-                self.flattener = None;
-                let (x0, y0, x1, y1) = flat;
-                self.grabber.grab_game(&fg, x0, y0, x1 - x0, y1 - y0)?
+        let col = self.grab_column(&fg, flat, scale, curve, false)?;
+        let mut rows = self.matcher.read_rows(&col, fg.h, (flat.0, flat.1), scale);
+        // the window's picture can be stale or wrong (seen on some setups): what the screen shows settles it
+        if rows.is_empty()
+            && self.grabber.captured == Captured::Window
+            && self.screen_tried.is_none_or(|t| t.elapsed() >= SCREEN_CHECK_PERIOD)
+        {
+            self.screen_tried = Some(Instant::now());
+            let col = self.grab_column(&fg, flat, scale, curve, true)?;
+            let on_screen = self.matcher.read_rows(&col, fg.h, (flat.0, flat.1), scale);
+            if !on_screen.is_empty() {
+                self.grabber.distrust_window();
+                self.grabber.captured = Captured::ScreenOverWindow;
+                rows = on_screen;
             }
-            Some(warp) => {
-                let (x0, y0, x1, y1) = warp.source_box(flat, fg.w);
-                if self.flattener.as_ref().is_none_or(|f| f.warp != warp || f.flat != flat || f.origin != (x0, y0)) {
-                    self.flattener = Some(Flattener::new(warp, flat, (x0, y0)));
-                }
-                let img = self.grabber.grab_game(&fg, x0, y0, x1 - x0, y1 - y0)?;
-                self.flattener.as_ref().expect("just set").apply(&img)
-            }
-        };
+        }
         self.read_from = Some(match self.grabber.captured {
             Captured::Screen => "the screen",
             Captured::Window => "its window (the screen doesn't show it)",
             Captured::ScreenFallback => "the screen (it doesn't show the game, and its window gave no picture)",
+            Captured::ScreenOverWindow => "the screen (its window's picture read nothing where the screen did)",
         });
-        let rows = self.matcher.read_rows(&col, fg.h, (flat.0, flat.1), scale);
+        self.last_rows = Some((rows.len(), scale));
         // nothing at this scale: the game's HUD scale may differ, unless it is known (set by hand, or from the game's
         // settings) or the HUD is curved, where the search below can't place the flat HUD
         if rows.is_empty()
@@ -688,6 +698,34 @@ impl Engine {
             self.note_hud_scale(found);
         }
         Ok(rows)
+    }
+
+    /// The menu column, flattened when the HUD is curved; from the screen only when `screen`.
+    fn grab_column(
+        &mut self,
+        fg: &GameWindow,
+        flat: (usize, usize, usize, usize),
+        scale: f64,
+        curve: f64,
+        screen: bool,
+    ) -> Result<Img, String> {
+        let warp = Warp::new(scale, curve, fg.h);
+        let (x0, y0, x1, y1) = warp.as_ref().map_or(flat, |w| w.source_box(flat, fg.w));
+        let img = if screen {
+            self.grabber.grab_game_screen(fg, x0, y0, x1 - x0, y1 - y0)?
+        } else {
+            let img = self.grabber.grab_game(fg, x0, y0, x1 - x0, y1 - y0)?;
+            self.hidden_by = self.grabber.hidden_by.clone();
+            img
+        };
+        let Some(warp) = warp else {
+            self.flattener = None;
+            return Ok(img);
+        };
+        if self.flattener.as_ref().is_none_or(|f| f.warp != warp || f.flat != flat || f.origin != (x0, y0)) {
+            self.flattener = Some(Flattener::new(warp, flat, (x0, y0)));
+        }
+        Ok(self.flattener.as_ref().expect("just set").apply(&img))
     }
 
     /// The HUD scale the rows are read at: the game's own setting, else the one found on screen, else the one set by
