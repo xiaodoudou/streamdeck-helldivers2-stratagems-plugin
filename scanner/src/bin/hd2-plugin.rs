@@ -1212,7 +1212,9 @@ fn scan_thread(
             last = l;
         }
         if beat.elapsed() >= Duration::from_secs(10) {
-            let rows = rows_read.map_or(String::new(), |(n, s)| format!(", {n} rows read at game HUD scale {:.2}", s * hd_scanner::curve::GAME_SCALE_AT_ONE));
+            let rows = rows_read.map_or(String::new(), |(n, s)| {
+                format!(", {n} rows read at game HUD scale {:.2}", s * hd_scanner::curve::GAME_SCALE_AT_ONE)
+            });
             log(format!("heartbeat: {scans} scans, {focused} with the game window visible, last scan {ms:.1} ms{rows}"));
             (beat, scans, focused) = (Instant::now(), 0, 0);
         }

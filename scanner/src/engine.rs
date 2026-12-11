@@ -438,7 +438,7 @@ pub struct Engine {
     scale_seen: Option<f64>,              // the last single reading of it, waiting to be read again
     scale_tried: Option<Instant>,
     screen_tried: Option<Instant>, // when the screen was last compared with a window picture that read nothing
-    settings: Watcher, // the game's own HUD settings
+    settings: Watcher,             // the game's own HUD settings
     settings_read: Option<Instant>,
     flattener: Option<Flattener>, // the last curved column's sampling, kept while the warp and box stay
 }
@@ -701,7 +701,14 @@ impl Engine {
     }
 
     /// The menu column, flattened when the HUD is curved; from the screen only when `screen`.
-    fn grab_column(&mut self, fg: &GameWindow, flat: (usize, usize, usize, usize), scale: f64, curve: f64, screen: bool) -> Result<Img, String> {
+    fn grab_column(
+        &mut self,
+        fg: &GameWindow,
+        flat: (usize, usize, usize, usize),
+        scale: f64,
+        curve: f64,
+        screen: bool,
+    ) -> Result<Img, String> {
         let warp = Warp::new(scale, curve, fg.h);
         let (x0, y0, x1, y1) = warp.as_ref().map_or(flat, |w| w.source_box(flat, fg.w));
         let img = if screen {

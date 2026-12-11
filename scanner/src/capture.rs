@@ -16,8 +16,8 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
 use windows::Win32::System::Threading::{OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GA_ROOT, GetAncestor, GetClassNameW, GetClientRect, GetForegroundWindow, GetSystemMetrics, GetWindowThreadProcessId, IsIconic, IsWindow,
-    IsWindowVisible, SM_CXSCREEN, SM_CYSCREEN, WindowFromPoint,
+    EnumWindows, GA_ROOT, GetAncestor, GetClassNameW, GetClientRect, GetForegroundWindow, GetSystemMetrics, GetWindowThreadProcessId,
+    IsIconic, IsWindow, IsWindowVisible, SM_CXSCREEN, SM_CYSCREEN, WindowFromPoint,
 };
 use windows::core::{BOOL, PWSTR};
 
@@ -297,8 +297,8 @@ const PW_RENDERFULLCONTENT: u32 = 2;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Captured {
     Screen,
-    Window,         // the screen doesn't show the region: off a monitor, or under another window
-    ScreenFallback, // the same, but the window gave no picture
+    Window,           // the screen doesn't show the region: off a monitor, or under another window
+    ScreenFallback,   // the same, but the window gave no picture
     ScreenOverWindow, // the same, but the window's picture lately read nothing where the screen did
 }
 
