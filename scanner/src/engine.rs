@@ -428,6 +428,8 @@ pub struct Engine {
     pub source: Option<Source>,           // how the game's position was found in the last scan
     pub measured: Option<(usize, usize)>, // the game's size as found in the last scan, before any size set by hand
     pub read_from: Option<&'static str>,  // what the last scan captured: the game's window or the screen
+    pub hidden_by: Option<String>,        // why the screen didn't show the menu column at the last scan
+    pub last_rows: Option<(usize, f64)>,  // rows the last scan read, and the HUD scale it read at
     last_hud: Option<Instant>,            // last time any stratagem row was on screen
     card: Option<Vec<(usize, bool)>>,     // the loadout card as last read, to be read the same once more
     card_seen: Option<Instant>,           // last time the loadout card was on screen
@@ -482,6 +484,8 @@ impl Engine {
             source: None,
             measured: None,
             read_from: None,
+            hidden_by: None,
+            last_rows: None,
             last_hud: None,
             card: None,
             card_seen: None,
@@ -678,6 +682,7 @@ impl Engine {
             Captured::ScreenFallback => "the screen (it doesn't show the game, and its window gave no picture)",
             Captured::ScreenOverWindow => "the screen (its window's picture read nothing where the screen did)",
         });
+        self.last_rows = Some((rows.len(), scale));
         // nothing at this scale: the game's HUD scale may differ, unless it is known (set by hand, or from the game's
         // settings) or the HUD is curved, where the search below can't place the flat HUD
         if rows.is_empty()
@@ -702,7 +707,9 @@ impl Engine {
         let img = if screen {
             self.grabber.grab_game_screen(fg, x0, y0, x1 - x0, y1 - y0)?
         } else {
-            self.grabber.grab_game(fg, x0, y0, x1 - x0, y1 - y0)?
+            let img = self.grabber.grab_game(fg, x0, y0, x1 - x0, y1 - y0)?;
+            self.hidden_by = self.grabber.hidden_by.clone();
+            img
         };
         let Some(warp) = warp else {
             self.flattener = None;
