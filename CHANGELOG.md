@@ -6,6 +6,7 @@ What changed in each version of the plugin, newest first. The versions follow [s
 
 ### Fixed
 
+- **Nothing read when the game runs in a window that is moved, partly off the screen or covered.** The plugin read the part of the screen where the game's stratagem panel should be, so it read whatever was there instead. When the screen doesn't show that corner of the game, it now reads the game's own window instead, which costs more and is only done then; it falls back to the screen when Windows gives no picture of it.
 - **Keys keeping the loadout of a lobby you left.** The stratagems read on the loadout screen stayed on the keys when you went back to the ship without starting the mission, until the next mission or the Clear key. They now go two minutes after the loadout screen was last seen, if no mission started.
 - **A cooldown of over an hour on a key, at 720p.** At that size the digits of the game's timer are a few pixels wide, and a 0 could be read as an 8 or a 6: "T-01:11" became 81 minutes. A timer is now read at that size only when every digit is clear, and a time no stratagem can have is left out; the key then follows the fill on the icon, as it does whenever no timer is read.
 

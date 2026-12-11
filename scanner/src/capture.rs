@@ -1,4 +1,4 @@
-//! Screen region capture (GDI BitBlt) and game-window lookup.
+//! Game capture (the screen, or the window's own picture where the screen doesn't show it) and game-window lookup.
 //! The game process is never opened: it is found by name in a process snapshot and its window
 //! matched by process ID, since GameGuard guards handles to it.
 
@@ -7,15 +7,16 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, ClientToScreen, CreateCompatibleBitmap, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC,
-    DeleteObject, GetDC, GetDIBits, HBITMAP, HDC, HGDIOBJ, ReleaseDC, SRCCOPY, SelectObject,
+    DeleteObject, GetDC, GetDIBits, HBITMAP, HDC, HGDIOBJ, MONITOR_DEFAULTTONULL, MonitorFromPoint, ReleaseDC, SRCCOPY, SelectObject,
 };
+use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PW_CLIENTONLY, PrintWindow};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetClientRect, GetForegroundWindow, GetSystemMetrics, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
-    SM_CXSCREEN, SM_CYSCREEN,
+    EnumWindows, GA_ROOT, GetAncestor, GetClientRect, GetForegroundWindow, GetSystemMetrics, GetWindowThreadProcessId, IsIconic, IsWindow,
+    IsWindowVisible, SM_CXSCREEN, SM_CYSCREEN, WindowFromPoint,
 };
 use windows::core::BOOL;
 
@@ -37,6 +38,7 @@ pub struct GameWindow {
     pub w: usize,
     pub h: usize,
     pub source: Source,
+    pub hwnd: isize, // 0 when not known
 }
 
 /// How the game's position was found, for the log.
@@ -57,7 +59,7 @@ fn describe(hwnd: HWND, pid: u32, source: Source) -> Option<GameWindow> {
             return None;
         }
         let (w, h) = ((rc.right - rc.left) as usize, (rc.bottom - rc.top) as usize);
-        (w > 0 && h > 0).then_some(GameWindow { pid, x: pt.x, y: pt.y, w, h, source })
+        (w > 0 && h > 0).then_some(GameWindow { pid, x: pt.x, y: pt.y, w, h, source, hwnd: hwnd.0 as isize })
     }
 }
 
@@ -136,7 +138,8 @@ pub fn locate(exe: &str) -> Option<GameWindow> {
         return Some(GameWindow { pid, source: Source::LastKnown, ..g });
     }
     let (w, h) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
-    (w > 0 && h > 0).then_some(GameWindow { pid, x: 0, y: 0, w: w as usize, h: h as usize, source: Source::MainScreen })
+    let (w, h) = (w as usize, h as usize);
+    (w > 0 && h > 0).then_some(GameWindow { pid, x: 0, y: 0, w, h, source: Source::MainScreen, hwnd: 0 })
 }
 
 /// Why the game window cannot be used right now, for the log.
@@ -286,6 +289,26 @@ pub fn game_in_focus(exe: &str) -> bool {
     !pids.is_empty() && game_foreground(&pids).is_some()
 }
 
+// PrintWindow from the compositor's copy of the window: a DirectX game draws nothing on WM_PRINT
+const PW_RENDERFULLCONTENT: u32 = 2;
+
+/// What a grab of the game read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Captured {
+    Screen,
+    Window,         // the screen doesn't show the region: off a monitor, or under another window
+    ScreenFallback, // the same, but the window gave no picture
+}
+
+/// Whether the screen shows the region (screen coordinates) of the game window `hwnd`: every sampled point is on a
+/// monitor and topped by the game. A few microseconds; a click-through overlay doesn't count as covering it.
+fn screen_shows(hwnd: HWND, x: i32, y: i32, w: i32, h: i32) -> bool {
+    let (xs, ys) = ([x, x + w / 2, x + w - 1], [y, y + h / 2, y + h - 1]);
+    xs.iter()
+        .flat_map(|&px| ys.iter().map(move |&py| POINT { x: px, y: py }))
+        .all(|pt| unsafe { !MonitorFromPoint(pt, MONITOR_DEFAULTTONULL).is_invalid() && GetAncestor(WindowFromPoint(pt), GA_ROOT) == hwnd })
+}
+
 /// Keeps its GDI objects between grabs; most of a grab's cost is a fixed ~3 ms of BitBlt.
 pub struct Grabber {
     screen: HDC,
@@ -295,6 +318,7 @@ pub struct Grabber {
     w: i32,
     h: i32,
     buf: Vec<u8>,
+    pub captured: Captured, // what the last grab_game read
 }
 
 // The DCs are only ever used from the thread that owns the Grabber.
@@ -311,14 +335,62 @@ impl Grabber {
         unsafe {
             let screen = GetDC(None);
             let mem = CreateCompatibleDC(Some(screen));
-            Grabber { screen, mem, bmp: HBITMAP::default(), old: HGDIOBJ::default(), w: 0, h: 0, buf: Vec::new() }
+            Grabber {
+                screen,
+                mem,
+                bmp: HBITMAP::default(),
+                old: HGDIOBJ::default(),
+                w: 0,
+                h: 0,
+                buf: Vec::new(),
+                captured: Captured::Screen,
+            }
         }
+    }
+
+    /// The region (x, y, w, h) of the game's client area, from the screen. Where the screen doesn't show it (the window
+    /// moved off a monitor, or covered), from the window's own picture, which costs several times more.
+    pub fn grab_game(&mut self, g: &GameWindow, x: usize, y: usize, w: usize, h: usize) -> Result<Img, String> {
+        let (sx, sy) = (g.x + x as i32, g.y + y as i32);
+        let hwnd = HWND(g.hwnd as *mut _);
+        self.captured = Captured::Screen;
+        if g.hwnd != 0 && !screen_shows(hwnd, sx, sy, w as i32, h as i32) {
+            if let Some(img) = self.print(hwnd, (x + w) as i32, (y + h) as i32) {
+                self.captured = Captured::Window;
+                return Ok(img.crop(x as isize, y as isize, w, h));
+            }
+            self.captured = Captured::ScreenFallback;
+        }
+        self.grab(sx, sy, w as i32, h as i32)
+    }
+
+    /// The top-left w x h of the window's client area. PrintWindow ignores the DC's origin: it always draws from the
+    /// client's corner. None when the window is gone or gives a blank picture (minimised, or it refused).
+    fn print(&mut self, hwnd: HWND, w: i32, h: i32) -> Option<Img> {
+        unsafe {
+            if !IsWindow(Some(hwnd)).as_bool() || IsIconic(hwnd).as_bool() {
+                return None;
+            }
+            self.size(w, h);
+            if !PrintWindow(hwnd, self.mem, PRINT_WINDOW_FLAGS(PW_CLIENTONLY.0 | PW_RENDERFULLCONTENT)).as_bool() {
+                return None;
+            }
+        }
+        self.pixels().ok().filter(|_| self.buf.as_chunks::<4>().0.iter().any(|p| p[..3] != [0, 0, 0]))
     }
 
     pub fn grab(&mut self, x: i32, y: i32, w: i32, h: i32) -> Result<Img, String> {
         if w <= 0 || h <= 0 {
             return Err("empty region".into());
         }
+        unsafe {
+            self.size(w, h);
+            BitBlt(self.mem, 0, 0, w, h, Some(self.screen), x, y, SRCCOPY).map_err(|e| format!("BitBlt: {e}"))?;
+        }
+        self.pixels()
+    }
+
+    fn size(&mut self, w: i32, h: i32) {
         unsafe {
             if (w, h) != (self.w, self.h) {
                 let bmp = CreateCompatibleBitmap(self.screen, w, h);
@@ -332,7 +404,12 @@ impl Grabber {
                 (self.w, self.h) = (w, h);
                 self.buf = vec![0u8; (w * h * 4) as usize];
             }
-            BitBlt(self.mem, 0, 0, w, h, Some(self.screen), x, y, SRCCOPY).map_err(|e| format!("BitBlt: {e}"))?;
+        }
+    }
+
+    fn pixels(&mut self) -> Result<Img, String> {
+        let (w, h) = (self.w, self.h);
+        unsafe {
             let mut info = BITMAPINFO {
                 bmiHeader: BITMAPINFOHEADER {
                     biSize: size_of::<BITMAPINFOHEADER>() as u32,

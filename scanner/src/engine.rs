@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::capture::{GameWindow, Grabber, Source, game_in_focus, locate};
+use crate::capture::{Captured, GameWindow, Grabber, Source, game_in_focus, locate};
 use crate::curve::{Flattener, GAME_SCALE_AT_ONE, Warp};
 use crate::data::Data;
 use crate::game_settings::{GameHud, GameKeys, Watcher};
@@ -427,6 +427,7 @@ pub struct Engine {
     pub menu_open_ms: Option<u64>,        // how long the last menu read kept the menu open, when it opened it
     pub source: Option<Source>,           // how the game's position was found in the last scan
     pub measured: Option<(usize, usize)>, // the game's size as found in the last scan, before any size set by hand
+    pub read_from: Option<&'static str>,  // what the last scan captured: the game's window or the screen
     last_hud: Option<Instant>,            // last time any stratagem row was on screen
     card: Option<Vec<(usize, bool)>>,     // the loadout card as last read, to be read the same once more
     card_seen: Option<Instant>,           // last time the loadout card was on screen
@@ -478,6 +479,7 @@ impl Engine {
             menu_open_ms: None,
             source: None,
             measured: None,
+            read_from: None,
             last_hud: None,
             card: None,
             card_seen: None,
@@ -564,7 +566,7 @@ impl Engine {
             (fg.w, fg.h) = (w, h);
         }
         let (x0, y0, x1, y1) = card_box(fg.w, fg.h);
-        let img: Img = self.grabber.grab(fg.x + x0 as i32, fg.y + y0 as i32, (x1 - x0) as i32, (y1 - y0) as i32)?;
+        let img: Img = self.grabber.grab_game(&fg, x0, y0, x1 - x0, y1 - y0)?;
         Ok(self.take_card(self.matcher.read_card(&img, fg.h, (x0, y0))))
     }
 
@@ -654,17 +656,22 @@ impl Engine {
             None => {
                 self.flattener = None;
                 let (x0, y0, x1, y1) = flat;
-                self.grabber.grab(fg.x + x0 as i32, fg.y + y0 as i32, (x1 - x0) as i32, (y1 - y0) as i32)?
+                self.grabber.grab_game(&fg, x0, y0, x1 - x0, y1 - y0)?
             }
             Some(warp) => {
                 let (x0, y0, x1, y1) = warp.source_box(flat, fg.w);
                 if self.flattener.as_ref().is_none_or(|f| f.warp != warp || f.flat != flat || f.origin != (x0, y0)) {
                     self.flattener = Some(Flattener::new(warp, flat, (x0, y0)));
                 }
-                let img = self.grabber.grab(fg.x + x0 as i32, fg.y + y0 as i32, (x1 - x0) as i32, (y1 - y0) as i32)?;
+                let img = self.grabber.grab_game(&fg, x0, y0, x1 - x0, y1 - y0)?;
                 self.flattener.as_ref().expect("just set").apply(&img)
             }
         };
+        self.read_from = Some(match self.grabber.captured {
+            Captured::Screen => "the screen",
+            Captured::Window => "its window (the screen doesn't show it)",
+            Captured::ScreenFallback => "the screen (it doesn't show the game, and its window gave no picture)",
+        });
         let rows = self.matcher.read_rows(&col, fg.h, (flat.0, flat.1), scale);
         // nothing at this scale: the game's HUD scale may differ, unless it is known (set by hand, or from the game's
         // settings) or the HUD is curved, where the search below can't place the flat HUD
@@ -676,7 +683,7 @@ impl Engine {
         {
             self.scale_tried = Some(Instant::now());
             let (x0, y0, x1, y1) = hud_scale_box(fg.w, fg.h);
-            let img = self.grabber.grab(fg.x + x0 as i32, fg.y + y0 as i32, (x1 - x0) as i32, (y1 - y0) as i32)?;
+            let img = self.grabber.grab_game(&fg, x0, y0, x1 - x0, y1 - y0)?;
             let found = self.matcher.find_hud_scale(&img, fg.h, (x0, y0)).map(|(s, _)| s);
             self.note_hud_scale(found);
         }
