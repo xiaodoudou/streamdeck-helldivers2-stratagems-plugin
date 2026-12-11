@@ -4,6 +4,8 @@ What changed in each version of the plugin, newest first. The versions follow [s
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-11
+
 ### Fixed
 
 - **Nothing read when the game runs in a window that is moved, partly off the screen or covered.** The plugin read the part of the screen where the game's stratagem panel should be, so it read whatever was there instead. When the screen doesn't show that corner of the game, it now reads the game's own window instead, which costs more and is only done then; it falls back to the screen when Windows gives no picture of it.
@@ -177,7 +179,8 @@ The first version.
 - **A Clear Stratagem Slots key** that empties every slot until the next scan.
 - **Settings on the Scan key**, shared by every key: the scan period, the inputs, the timings, and the game's resolution for when its window can't be measured (the panel shows the size the plugin found).
 
-[Unreleased]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.7.0...dev
+[Unreleased]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.7.1...dev
+[0.7.1]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.6.2...v0.7.0
 [0.6.2]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.6.0...v0.6.1
