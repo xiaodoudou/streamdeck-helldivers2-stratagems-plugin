@@ -18,7 +18,8 @@ const BADGE_FRAC: f64 = 0.55; // the use-count badge covers the lower-right of t
 const FRAME_FRAC: f64 = 0.12; // lookalikes share the coloured frame, so identity is scored on the glyph
 const ROW0_Y: f64 = 108.0; // top of the first menu row (Reinforce) at 2560x1440
 const ROW_PITCH: f64 = 70.0; // seen as tight as 68.3 at the same HUD scale (issue #24): rows are followed, see read_rows
-const ROW_PITCH_TIGHT: f64 = 68.3; // the other pitch the game draws the rows at, mission to mission
+const ROW_PITCHES: [f64; 3] = [ROW_PITCH, 68.3, 65.5]; // every pitch the game draws the rows at; 65.5 in a quickplay menu
+const ROW_PITCH_MIN: f64 = 65.5;
 const ROW_PAD: f64 = 3.0; // search radius around a row's expected place; at 4, dimmed rows on real frames are lost
 const PITCH_TOL: f64 = 0.04; // share of ROW_PITCH the measured pitch, and a row's drift per slot, may differ by
 const MAX_ROWS: usize = 13; // slots read whatever gaps there are; past them, only a menu that carries on is read
@@ -263,7 +264,7 @@ pub struct Matcher {
     sized: Option<Sized>,
     last: HashMap<usize, (usize, usize, usize)>, // slot -> (template, dx, dy) of the last sure match
     tops: HashMap<usize, (isize, isize)>,        // slot -> (search window top, icon top) in the last read's column
-    tight: bool,                                 // a lone row was last found at ROW_PITCH_TIGHT
+    held: usize,                                 // index in ROW_PITCHES a lone row was last found at
     status: StatusReader,
     lookalikes: Vec<Vec<usize>>, // per stratagem, the others drawn with the same icon
 }
@@ -363,18 +364,7 @@ impl Matcher {
             }
         }
         let status = StatusReader::load(data);
-        Ok(Matcher {
-            catalog,
-            raw,
-            low,
-            low_glyph,
-            sized: None,
-            last: HashMap::new(),
-            tops: HashMap::new(),
-            tight: false,
-            status,
-            lookalikes,
-        })
+        Ok(Matcher { catalog, raw, low, low_glyph, sized: None, last: HashMap::new(), tops: HashMap::new(), held: 0, status, lookalikes })
     }
 
     pub fn reset(&mut self) {
@@ -426,29 +416,31 @@ impl Matcher {
                 break;
             }
             let below = |step: f64, (ak, ay): (usize, isize)| {
-                let step = step.clamp(pitch * (1.0 - PITCH_TOL), pitch * (1.0 + PITCH_TOL));
-                let drift = ((pitch * PITCH_TOL * k as f64).round() as isize).max(pad);
-                (ay + (step * (k - ak) as f64).round() as isize).clamp(nominal(k) - drift, nominal(k) + drift)
+                let step = step.clamp(ROW_PITCH_MIN * f * (1.0 - PITCH_TOL), pitch * (1.0 + PITCH_TOL));
+                let up = ((((ROW_PITCH - ROW_PITCH_MIN) * f + pitch * PITCH_TOL) * k as f64).round() as isize).max(pad);
+                let down = ((pitch * PITCH_TOL * k as f64).round() as isize).max(pad);
+                (ay + (step * (k - ak) as f64).round() as isize).clamp(nominal(k) - up, nominal(k) + down)
             };
             // with one sure row there is no pitch to measure (the closed HUD: Reinforce, then a notice slots below),
             // so the row is looked for at both pitches the game uses, the one that held last time first
-            let places = match (first, anchor) {
-                (Some((fk, fy)), Some((ak, ay))) if ak > fk => vec![below((ay - fy) as f64 / (ak - fk) as f64, (ak, ay))],
+            let places: Vec<(usize, isize)> = match (first, anchor) {
+                (Some((fk, fy)), Some((ak, ay))) if ak > fk => vec![(self.held, below((ay - fy) as f64 / (ak - fk) as f64, (ak, ay)))],
                 (Some(_), Some(a)) => {
-                    let (wide, tight) = (below(pitch, a), below(ROW_PITCH_TIGHT * f, a));
-                    if (wide - tight).abs() <= pad {
-                        vec![wide]
-                    } else if self.tight {
-                        vec![tight, wide]
-                    } else {
-                        vec![wide, tight]
+                    let order = std::iter::once(self.held).chain((0..ROW_PITCHES.len()).filter(|&i| i != self.held));
+                    let mut places: Vec<(usize, isize)> = Vec::new();
+                    for i in order {
+                        let y = below(ROW_PITCHES[i] * f, a);
+                        if places.iter().all(|&(_, p)| (p - y).abs() > pad) {
+                            places.push((i, y));
+                        }
                     }
+                    places
                 }
-                _ => vec![nominal(k)],
+                _ => vec![(self.held, nominal(k))],
             };
             let mut found = None;
             let mut fits = false;
-            for (n, &y) in places.iter().enumerate() {
+            for &(held, y) in &places {
                 let win = col.crop(x - pad, y - pad, size + 2 * pad as usize, size + 2 * pad as usize);
                 if win.w < size || win.h < size {
                     continue;
@@ -456,7 +448,7 @@ impl Matcher {
                 fits = true;
                 if let Some(hit) = self.found_row(col, &win, k, y - pad, f, origin, gap) {
                     if places.len() > 1 {
-                        self.tight = (n == 0) == self.tight;
+                        self.held = held;
                     }
                     found = Some((hit, win, y));
                     break;
@@ -1352,7 +1344,8 @@ mod tests {
     #[test]
     fn rows_are_followed_when_the_menu_is_tighter_or_looser() {
         // issue #24: since a game update the rows are 68.3 px apart, not 70, at the same HUD scale, and from the fifth
-        // row the fixed pitch searched them too far down; there a stratagem used once was lost under its cooldown
+        // row the fixed pitch searched them too far down; there a stratagem used once was lost under its cooldown.
+        // Issue #36: a quickplay menu, joined mid-mission, is drawn 65.5 apart
         let names = [
             "Reinforce",
             "SoS Beacon",
@@ -1364,7 +1357,7 @@ mod tests {
         ];
         let code = |m: &Matcher, n: &str| m.catalog[idx(m, n)].code.clone();
         // read ready, then with two of the loadout used
-        for (pitch, cooling) in [68.3, 71.5].into_iter().flat_map(|p| [(p, vec![]), (p, vec![4, 5])]) {
+        for (pitch, cooling) in [68.3, 65.5, 71.5].into_iter().flat_map(|p| [(p, vec![]), (p, vec![4, 5])]) {
             let mut m = matcher();
             if !cooling.is_empty() {
                 // the slots are known from before the stratagems were used, as after landing
