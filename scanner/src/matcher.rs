@@ -18,10 +18,10 @@ const BADGE_FRAC: f64 = 0.55; // the use-count badge covers the lower-right of t
 const FRAME_FRAC: f64 = 0.12; // lookalikes share the coloured frame, so identity is scored on the glyph
 const ROW0_Y: f64 = 108.0; // top of the first menu row (Reinforce) at 2560x1440
 const ROW_PITCH: f64 = 70.0; // seen as tight as 68.3 at the same HUD scale (issue #24): rows are followed, see read_rows
-const ROW_PITCHES: [f64; 3] = [ROW_PITCH, 68.3, 65.5]; // every pitch the game draws the rows at; 65.5 in a quickplay menu
-const ROW_PITCH_MIN: f64 = 65.5;
+const ROW_PITCHES: [f64; 3] = [ROW_PITCH, 68.3, 65.5]; // pitches seen so far, tried first; 65.5 in a quickplay menu
+const PITCH_LO: f64 = 60.0; // range an open menu's pitch is measured in when none of ROW_PITCHES holds
+const PITCH_HI: f64 = 76.0;
 const ROW_PAD: f64 = 3.0; // search radius around a row's expected place; at 4, dimmed rows on real frames are lost
-const PITCH_TOL: f64 = 0.04; // share of ROW_PITCH the measured pitch, and a row's drift per slot, may differ by
 const MAX_ROWS: usize = 13; // slots read whatever gaps there are; past them, only a menu that carries on is read
 const MENU_END_GAP: usize = 2; // empty slots in a row past MAX_ROWS that end the menu
 const ROW_MIN: f32 = 0.55; // whole-icon score: real rows, dimmed included, >= 0.69; empty spots <= 0.40
@@ -264,7 +264,7 @@ pub struct Matcher {
     sized: Option<Sized>,
     last: HashMap<usize, (usize, usize, usize)>, // slot -> (template, dx, dy) of the last sure match
     tops: HashMap<usize, (isize, isize)>,        // slot -> (search window top, icon top) in the last read's column
-    held: usize,                                 // index in ROW_PITCHES a lone row was last found at
+    held: f64,                                   // pitch measured on the last read, in 1440p units
     status: StatusReader,
     lookalikes: Vec<Vec<usize>>, // per stratagem, the others drawn with the same icon
 }
@@ -364,7 +364,18 @@ impl Matcher {
             }
         }
         let status = StatusReader::load(data);
-        Ok(Matcher { catalog, raw, low, low_glyph, sized: None, last: HashMap::new(), tops: HashMap::new(), held: 0, status, lookalikes })
+        Ok(Matcher {
+            catalog,
+            raw,
+            low,
+            low_glyph,
+            sized: None,
+            last: HashMap::new(),
+            tops: HashMap::new(),
+            held: ROW_PITCH,
+            status,
+            lookalikes,
+        })
     }
 
     pub fn reset(&mut self) {
@@ -402,7 +413,6 @@ impl Matcher {
         self.prepare(size);
         self.tops.clear();
         let x = (REF_X * f).round() as isize - origin.0 as isize;
-        let pitch = ROW_PITCH * f;
         let nominal = |k: usize| ((ROW0_Y + ROW_PITCH * k as f64) * f).round() as isize - origin.1 as isize;
         // Each row is searched one pitch below the last sure one, so a menu a little tighter or looser than ROW_PITCH
         // doesn't drift out of the window; the pitch, measured between the first and last sure rows, crosses gaps.
@@ -416,46 +426,82 @@ impl Matcher {
                 break;
             }
             let below = |step: f64, (ak, ay): (usize, isize)| {
-                let step = step.clamp(ROW_PITCH_MIN * f * (1.0 - PITCH_TOL), pitch * (1.0 + PITCH_TOL));
-                let up = ((((ROW_PITCH - ROW_PITCH_MIN) * f + pitch * PITCH_TOL) * k as f64).round() as isize).max(pad);
-                let down = ((pitch * PITCH_TOL * k as f64).round() as isize).max(pad);
+                let step = step.clamp(PITCH_LO * f, PITCH_HI * f);
+                let up = (((ROW_PITCH - PITCH_LO) * f * k as f64).round() as isize).max(pad);
+                let down = (((PITCH_HI - ROW_PITCH) * f * k as f64).round() as isize).max(pad);
                 (ay + (step * (k - ak) as f64).round() as isize).clamp(nominal(k) - up, nominal(k) + down)
             };
             // with one sure row there is no pitch to measure (the closed HUD: Reinforce, then a notice slots below),
-            // so the row is looked for at both pitches the game uses, the one that held last time first
-            let places: Vec<(usize, isize)> = match (first, anchor) {
-                (Some((fk, fy)), Some((ak, ay))) if ak > fk => vec![(self.held, below((ay - fy) as f64 / (ak - fk) as f64, (ak, ay)))],
+            // so the row is looked for at the pitch measured last time, then at those the game has been seen to use
+            let lone = matches!((first, anchor), (Some((fk, _)), Some((ak, _))) if ak == fk);
+            let places: Vec<isize> = match (first, anchor) {
+                (Some((fk, fy)), Some((ak, ay))) if ak > fk => vec![below((ay - fy) as f64 / (ak - fk) as f64, (ak, ay))],
                 (Some(_), Some(a)) => {
-                    let order = std::iter::once(self.held).chain((0..ROW_PITCHES.len()).filter(|&i| i != self.held));
-                    let mut places: Vec<(usize, isize)> = Vec::new();
-                    for i in order {
-                        let y = below(ROW_PITCHES[i] * f, a);
-                        if places.iter().all(|&(_, p)| (p - y).abs() > pad) {
-                            places.push((i, y));
+                    let mut places: Vec<isize> = Vec::new();
+                    for p in std::iter::once(self.held).chain(ROW_PITCHES) {
+                        let y = below(p * f, a);
+                        if places.iter().all(|&q| (q - y).abs() > pad) {
+                            places.push(y);
                         }
                     }
                     places
                 }
-                _ => vec![(self.held, nominal(k))],
+                _ => vec![nominal(k)],
             };
             let mut found = None;
             let mut fits = false;
-            for &(held, y) in &places {
+            for &y in &places {
                 let win = col.crop(x - pad, y - pad, size + 2 * pad as usize, size + 2 * pad as usize);
                 if win.w < size || win.h < size {
                     continue;
                 }
                 fits = true;
                 if let Some(hit) = self.found_row(col, &win, k, y - pad, f, origin, gap) {
-                    if places.len() > 1 {
-                        self.held = held;
-                    }
                     found = Some((hit, win, y));
                     break;
                 }
             }
             if !fits {
                 break;
+            }
+            // A menu drawn at a pitch not seen before: the rows under a lone Reinforce are searched over the whole range.
+            // Only a sure icon over its code is taken, which neither scenery nor the closed HUD's notices show.
+            if found.is_none() && lone {
+                let (ak, ay) = anchor.expect("lone");
+                if k - ak <= 2 {
+                    let n = (k - ak) as f64;
+                    let (lo, hi) = (ay + (PITCH_LO * f * n).round() as isize, ay + (PITCH_HI * f * n).round() as isize);
+                    let mut best: Option<(f32, _)> = None;
+                    for y in (lo..=hi).step_by(2 * pad as usize + 1) {
+                        let win = col.crop(x - pad, y - pad, size + 2 * pad as usize, size + 2 * pad as usize);
+                        if win.w < size || win.h < size {
+                            continue;
+                        }
+                        if let Some(hit) = self.found_row(col, &win, k, y - pad, f, origin, gap)
+                            && hit.2
+                            && hit.7.arrows
+                            && best.as_ref().is_none_or(|(s, _)| hit.1 > *s)
+                        {
+                            best = Some((hit.1, (hit, win, y)));
+                        }
+                    }
+                    found = best.map(|(_, b)| b);
+                }
+            }
+            // a row at the edge of its window may sit past it, and its top, off by pixels, would skew the pitch measured
+            // from it: it is looked for again around where it was found
+            if let Some((hit, _, y)) = &found
+                && (hit.4 == 0 || hit.4 == 2 * pad as usize)
+            {
+                let y = y - pad + hit.4 as isize;
+                let win = col.crop(x - pad, y - pad, size + 2 * pad as usize, size + 2 * pad as usize);
+                if win.w >= size
+                    && win.h >= size
+                    && let Some(again) = self.found_row(col, &win, k, y - pad, f, origin, gap)
+                    && again.1 > hit.1
+                {
+                    found = Some((again, win, y));
+                }
             }
             match found {
                 Some(((index, score, sure, dx, dy, icon_y, top, line), win, y)) => {
@@ -483,6 +529,11 @@ impl Matcher {
                     self.last.remove(&k);
                 }
             }
+        }
+        if let (Some((fk, fy)), Some((ak, ay))) = (first, anchor)
+            && ak > fk
+        {
+            self.held = ((ay - fy) as f64 / (ak - fk) as f64 / f).clamp(PITCH_LO, PITCH_HI);
         }
         rows
     }
@@ -1345,7 +1396,7 @@ mod tests {
     fn rows_are_followed_when_the_menu_is_tighter_or_looser() {
         // issue #24: since a game update the rows are 68.3 px apart, not 70, at the same HUD scale, and from the fifth
         // row the fixed pitch searched them too far down; there a stratagem used once was lost under its cooldown.
-        // Issue #36: a quickplay menu, joined mid-mission, is drawn 65.5 apart
+        // Issue #36: a quickplay menu is drawn 65.5 apart; any pitch from 62 to 76 is measured on the menu itself
         let names = [
             "Reinforce",
             "SoS Beacon",
@@ -1357,7 +1408,9 @@ mod tests {
         ];
         let code = |m: &Matcher, n: &str| m.catalog[idx(m, n)].code.clone();
         // read ready, then with two of the loadout used
-        for (pitch, cooling) in [68.3, 65.5, 71.5].into_iter().flat_map(|p| [(p, vec![]), (p, vec![4, 5])]) {
+        for (pitch, cooling) in
+            [62.0, 63.5, 65.5, 67.0, 68.3, 71.5, 73.0, 74.5, 76.0].into_iter().flat_map(|p| [(p, vec![]), (p, vec![4, 5])])
+        {
             let mut m = matcher();
             if !cooling.is_empty() {
                 // the slots are known from before the stratagems were used, as after landing

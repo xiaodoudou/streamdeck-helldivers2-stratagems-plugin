@@ -8,7 +8,7 @@ What changed in each version of the plugin, newest first. The versions follow [s
 
 ### Fixed
 
-- **Stratagems past the first few rows not read in quickplay.** The game draws a mission joined through quickplay with the menu rows closer together than any other menu, 65.5 apart against 68.3 or 70. The plugin followed rows only down to about 67 apart, so there it read Reinforce and two or three rows, then lost the rest. When it opened the menu at mission start it read only Reinforce, decided the menu hadn't opened, and kept pressing the menu key. It now knows that spacing too.
+- **Stratagems past the first few rows not read in quickplay.** A mission joined through quickplay draws the menu rows closer together than any other menu: 65.5 apart at 1440p, against 68.3 or 70. The plugin followed rows only down to about 67 apart, so there it read Reinforce and two or three rows, then lost the rest. When it opened the menu at mission start it read only Reinforce, decided the menu hadn't opened, and kept pressing the menu key. The plugin now measures the spacing on the menu itself, anywhere from 60 to 76 apart, so a spacing the game has not used before is read too.
 
 ## [0.7.2] - 2026-12-11
 
