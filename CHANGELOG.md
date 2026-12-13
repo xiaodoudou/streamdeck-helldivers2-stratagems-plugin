@@ -4,6 +4,12 @@ What changed in each version of the plugin, newest first. The versions follow [s
 
 ## [Unreleased]
 
+## [0.7.3] - 2026-12-12
+
+### Fixed
+
+- **Stratagems past the first few rows not read in quickplay.** A mission joined through quickplay draws the menu rows closer together than any other menu: 65.5 apart at 1440p, against 68.3 or 70. The plugin followed rows only down to about 67 apart, so there it read Reinforce and two or three rows, then lost the rest. When it opened the menu at mission start it read only Reinforce, decided the menu hadn't opened, and kept pressing the menu key. The plugin now measures the spacing on the menu itself, anywhere from 60 to 80 apart, so a spacing the game has not used before is read too.
+
 ## [0.7.2] - 2026-12-11
 
 ### Changed
@@ -189,7 +195,8 @@ The first version.
 - **A Clear Stratagem Slots key** that empties every slot until the next scan.
 - **Settings on the Scan key**, shared by every key: the scan period, the inputs, the timings, and the game's resolution for when its window can't be measured (the panel shows the size the plugin found).
 
-[Unreleased]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.7.2...dev
+[Unreleased]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.7.3...dev
+[0.7.3]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.6.2...v0.7.0
