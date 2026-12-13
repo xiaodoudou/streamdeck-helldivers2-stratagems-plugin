@@ -20,7 +20,7 @@ const ROW0_Y: f64 = 108.0; // top of the first menu row (Reinforce) at 2560x1440
 const ROW_PITCH: f64 = 70.0; // seen as tight as 68.3 at the same HUD scale (issue #24): rows are followed, see read_rows
 const ROW_PITCHES: [f64; 3] = [ROW_PITCH, 68.3, 65.5]; // pitches seen so far, tried first; 65.5 in a quickplay menu
 const PITCH_LO: f64 = 60.0; // range an open menu's pitch is measured in when none of ROW_PITCHES holds
-const PITCH_HI: f64 = 76.0;
+const PITCH_HI: f64 = 80.0;
 const ROW_PAD: f64 = 3.0; // search radius around a row's expected place; at 4, dimmed rows on real frames are lost
 const MAX_ROWS: usize = 13; // slots read whatever gaps there are; past them, only a menu that carries on is read
 const MENU_END_GAP: usize = 2; // empty slots in a row past MAX_ROWS that end the menu
@@ -472,7 +472,7 @@ impl Matcher {
                     let n = (k - ak) as f64;
                     let (lo, hi) = (ay + (PITCH_LO * f * n).round() as isize, ay + (PITCH_HI * f * n).round() as isize);
                     let mut best: Option<(f32, _)> = None;
-                    for y in (lo..=hi).step_by(2 * pad as usize + 1) {
+                    for y in (lo + pad..=hi + pad).step_by(2 * pad as usize + 1) {
                         let win = col.crop(x - pad, y - pad, size + 2 * pad as usize, size + 2 * pad as usize);
                         if win.w < size || win.h < size {
                             continue;
@@ -1396,7 +1396,7 @@ mod tests {
     fn rows_are_followed_when_the_menu_is_tighter_or_looser() {
         // issue #24: since a game update the rows are 68.3 px apart, not 70, at the same HUD scale, and from the fifth
         // row the fixed pitch searched them too far down; there a stratagem used once was lost under its cooldown.
-        // Issue #36: a quickplay menu is drawn 65.5 apart; any pitch from 62 to 76 is measured on the menu itself
+        // Issue #36: a quickplay menu is drawn 65.5 apart; any pitch from 62 to 80 is measured on the menu itself
         let names = [
             "Reinforce",
             "SoS Beacon",
@@ -1409,7 +1409,7 @@ mod tests {
         let code = |m: &Matcher, n: &str| m.catalog[idx(m, n)].code.clone();
         // read ready, then with two of the loadout used
         for (pitch, cooling) in
-            [62.0, 63.5, 65.5, 67.0, 68.3, 71.5, 73.0, 74.5, 76.0].into_iter().flat_map(|p| [(p, vec![]), (p, vec![4, 5])])
+            [62.0, 63.5, 65.5, 67.0, 68.3, 71.5, 73.0, 74.5, 76.0, 78.0, 80.0].into_iter().flat_map(|p| [(p, vec![]), (p, vec![4, 5])])
         {
             let mut m = matcher();
             if !cooling.is_empty() {
