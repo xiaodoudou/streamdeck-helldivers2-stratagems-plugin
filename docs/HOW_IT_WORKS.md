@@ -91,6 +91,8 @@ The stratagem list, the icons and the status pictures are built into `hd2-plugin
 
 The settings are Stream Deck's global settings of the plugin, edited on the Scan key's panel (`plugin/com.xiaodoudou.helldivers2-stratagems.sdPlugin/pi/pi.html`).
 
+The Scan panel refreshes every two seconds. If a capture owns the scanner at that moment, the panel keeps its previous reading and retries on the next refresh, so the plugin can keep processing Stream Deck events.
+
 Two details keep restarts clean. A new instance of the plugin ends the older ones it finds, so only the newest runs. And `build.ps1` renames the running `hd2-plugin.exe` aside instead of stopping it, then puts the new one in its place; the running plugin notices that its file changed and exits, and Stream Deck starts the new one. Stopping it by force instead makes Stream Deck count a crash, and a few of those disable the plugin.
 
 ## The files
