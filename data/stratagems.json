@@ -766,6 +766,13 @@
     "icon": "Super_Earth_Flag_Stratagem_Icon_Background.svg"
   },
   {
+    "name": "Reinforcement Pods",
+    "code": "LRUUU",
+    "cooldown": "N/A",
+    "type": "mission",
+    "icon": "Upload_Data_Stratagem_Icon_Background.svg"
+  },
+  {
     "name": "Upload Data",
     "code": "LRUUU",
     "cooldown": "N/A",
@@ -792,13 +799,6 @@
     "cooldown": "0s",
     "type": "mission",
     "icon": "Cargo_Container_Stratagem_Icon_Background.svg"
-  },
-  {
-    "name": "Reinforcement Pods",
-    "code": "LRUUU",
-    "cooldown": "N/A",
-    "type": "mission",
-    "icon": "Upload_Data_Stratagem_Icon_Background.svg"
   },
   {
     "name": "Prospecting Drill",
