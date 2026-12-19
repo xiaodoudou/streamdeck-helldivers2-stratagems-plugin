@@ -296,7 +296,7 @@
   {
     "name": "EAT-700 Expendable Napalm",
     "code": "DDLUL",
-    "cooldown": "140s",
+    "cooldown": "100s",
     "type": "supply",
     "icon": "Expendable_Napalm_Stratagem_Icon_Background.svg"
   },
@@ -336,6 +336,13 @@
     "icon": "Solo_Silo_Stratagem_Icon_Background.svg"
   },
   {
+    "name": "BOM-30 Stone Burner",
+    "code": "DRUDD",
+    "cooldown": "300s",
+    "type": "supply",
+    "icon": "Stone_Burner_Stratagem_Icon_Background.svg"
+  },
+  {
     "name": "B/FLAM-80 Cremator",
     "code": "DDRDUU",
     "cooldown": "480s",
@@ -369,6 +376,13 @@
     "cooldown": "480s",
     "type": "supply",
     "icon": "Meltagun_Stratagem_Icon_Background.svg"
+  },
+  {
+    "name": "DI-2 Shield Piercer",
+    "code": "DULRDU",
+    "cooldown": "480s",
+    "type": "supply",
+    "icon": "Shield_Piercer_Stratagem_Icon_Background.svg"
   },
   {
     "name": "B-1 Supply Pack",
