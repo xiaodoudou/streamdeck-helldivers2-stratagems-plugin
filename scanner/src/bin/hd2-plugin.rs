@@ -1025,6 +1025,25 @@ impl Plugin {
     }
 }
 
+/// A panel refresh must never wait for the capture thread while it owns the engine.
+fn scan_panel_snapshot(engine: &Mutex<Engine>, config: &Config, standby: bool) -> Option<(Option<String>, Value)> {
+    let mut engine = match engine.try_lock() {
+        Ok(engine) => engine,
+        Err(std::sync::TryLockError::Poisoned(err)) => err.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return None,
+    };
+    let detected = if standby { None } else { engine.measured.zip(engine.source).map(|(size, source)| found_size(size, source)) };
+    let (file, scale, curve, size) = engine.hud_in_use(config);
+    let keys = engine.game_keys();
+    drop(engine);
+    let size = size.map(|(w, h)| format!("{w}x{h}"));
+    let keys = keys.map(|k| {
+        json!({ "menu_key": k.menu_key, "menu_mode": k.menu_mode, "up": k.up, "down": k.down, "left": k.left, "right": k.right, "throw_key": k.throw_key })
+    });
+    let hud = json!({ "file": file, "scale": scale, "curve": curve, "size": size, "keys": keys });
+    Some((detected, hud))
+}
+
 /// Scans on its own thread. Sends the loadout whenever what a key would show changes (including
 /// cooldown progress drained by the clock while the menu is closed). Survives a scan that panics.
 /// `by_hand` are the settings as saved; `cfg` the ones in effect, with the game's key bindings where they are followed.
@@ -1398,15 +1417,10 @@ async fn main() {
                         if action == SCAN =>
                     {
                         let c = cfg.lock().unwrap().clone();
-                        let mut e = engine.lock().unwrap_or_else(|p| p.into_inner());
-                        let detected = if p.standby { None } else { e.measured.zip(e.source).map(|(size, source)| found_size(size, source)) };
-                        let (file, scale, curve, size) = e.hud_in_use(&c);
-                        let keys = e.game_keys().map(|k| {
-                            json!({ "menu_key": k.menu_key, "menu_mode": k.menu_mode, "up": k.up, "down": k.down, "left": k.left, "right": k.right, "throw_key": k.throw_key })
-                        });
-                        drop(e);
-                        let size = size.map(|(w, h)| format!("{w}x{h}"));
-                        let hud = json!({ "file": file, "scale": scale, "curve": curve, "size": size, "keys": keys });
+                        let Some((detected, hud)) = scan_panel_snapshot(&engine, &c, p.standby) else {
+                            // The panel polls again. Keep its last reading while capture owns the engine.
+                            continue;
+                        };
                         // asked every two seconds: said once per change
                         let said = format!("{detected:?} {hud}");
                         if said != panel_said {
@@ -1654,6 +1668,20 @@ mod tests {
     use super::*;
     use hd_scanner::engine::Badge;
     use hd_scanner::img::Img;
+
+    #[test]
+    fn scan_panel_skips_a_busy_engine_and_recovers_on_the_next_poll() {
+        let engine = Mutex::new(Engine::new(&Data::Embedded).expect("built in"));
+        let config = Config::default();
+
+        let capture = engine.lock().unwrap();
+        assert!(scan_panel_snapshot(&engine, &config, true).is_none());
+        drop(capture);
+
+        let (detected, hud) = scan_panel_snapshot(&engine, &config, true).expect("engine is free");
+        assert!(detected.is_none());
+        assert!(hud.get("scale").is_some());
+    }
 
     /// Reinforce's key picture, as the plugin makes it.
     fn icon() -> Vec<u8> {
