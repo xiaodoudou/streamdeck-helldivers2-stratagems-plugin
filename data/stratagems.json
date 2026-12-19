@@ -1,5 +1,12 @@
 [
   {
+    "name": "Orbital Confetti",
+    "code": "RDDUUDDUU",
+    "cooldown": "80s",
+    "type": "offensive",
+    "icon": "Orbital_Confetti_Stratagem_Icon_Background.svg"
+  },
+  {
     "name": "Orbital Precision Strike",
     "code": "RRU",
     "cooldown": "80s",
@@ -84,11 +91,11 @@
     "icon": "Orbital_Railcannon_Strike_Stratagem_Icon_Background.svg"
   },
   {
-    "name": "Eagle Gas Airstrike",
-    "code": "URLR",
-    "cooldown": "15s",
+    "name": "Eagle Fly By",
+    "code": "UDDUUDDUU",
+    "cooldown": "N/A",
     "type": "offensive",
-    "icon": "Eagle_Gas_Airstrike_Stratagem_Icon_Background.svg"
+    "icon": "Eagle_Fly_By_Stratagem_Icon_Background.svg"
   },
   {
     "name": "Eagle Strafing Run",
@@ -117,6 +124,13 @@
     "cooldown": "15s",
     "type": "offensive",
     "icon": "Eagle_Smoke_Strike_Stratagem_Icon_Background.svg"
+  },
+  {
+    "name": "Eagle Gas Airstrike",
+    "code": "URLR",
+    "cooldown": "15s",
+    "type": "offensive",
+    "icon": "Eagle_Gas_Airstrike_Stratagem_Icon_Background.svg"
   },
   {
     "name": "Eagle Napalm Airstrike",
@@ -259,11 +273,11 @@
     "icon": "W.A.S.P._Launcher_Stratagem_Icon_Background.svg"
   },
   {
-    "name": "CQC-20 Breaching Hammer",
-    "code": "DLRLU",
+    "name": "AMW-20 Apex",
+    "code": "DLLUDL",
     "cooldown": "480s",
     "type": "supply",
-    "icon": "Breaching_Hammer_Stratagem_Icon_Background.svg"
+    "icon": "Apex_Stratagem_Icon_Background.svg"
   },
   {
     "name": "MGX-42 Bullet Storm",
@@ -271,6 +285,13 @@
     "cooldown": "70s",
     "type": "supply",
     "icon": "Bullet_Storm_Stratagem_Icon_Background.svg"
+  },
+  {
+    "name": "CQC-20 Breaching Hammer",
+    "code": "DLRLU",
+    "cooldown": "480s",
+    "type": "supply",
+    "icon": "Breaching_Hammer_Stratagem_Icon_Background.svg"
   },
   {
     "name": "PLAS-45 Epoch",
@@ -287,20 +308,6 @@
     "icon": "Speargun_Stratagem_Icon_Background.svg"
   },
   {
-    "name": "EAT-411 Leveller",
-    "code": "DDLUD",
-    "cooldown": "140s",
-    "type": "supply",
-    "icon": "Leveller_Stratagem_Icon_Background.svg"
-  },
-  {
-    "name": "EAT-700 Expendable Napalm",
-    "code": "DDLUL",
-    "cooldown": "140s",
-    "type": "supply",
-    "icon": "Expendable_Napalm_Stratagem_Icon_Background.svg"
-  },
-  {
     "name": "CQC-9 Defoliation Tool",
     "code": "DLRRD",
     "cooldown": "480s",
@@ -308,11 +315,11 @@
     "icon": "Defoliation_Tool_Stratagem_Icon_Background.svg"
   },
   {
-    "name": "GL-52 De-Escalator",
-    "code": "DRULR",
-    "cooldown": "480s",
+    "name": "EAT-411 Leveller",
+    "code": "DDLUD",
+    "cooldown": "140s",
     "type": "supply",
-    "icon": "De-Escalator_Stratagem_Icon_Background.svg"
+    "icon": "Leveller_Stratagem_Icon_Background.svg"
   },
   {
     "name": "TX-41 Sterilizer",
@@ -322,39 +329,18 @@
     "icon": "Sterilizer_Stratagem_Icon_Background.svg"
   },
   {
-    "name": "B/MD C4 Pack",
-    "code": "DRUURU",
-    "cooldown": "480s",
+    "name": "EAT-700 Expendable Napalm",
+    "code": "DDLUL",
+    "cooldown": "100s",
     "type": "supply",
-    "icon": "C4_Pack_Stratagem_Icon_Background.svg"
+    "icon": "Expendable_Napalm_Stratagem_Icon_Background.svg"
   },
   {
-    "name": "MS-11 Solo Silo",
-    "code": "DURDD",
-    "cooldown": "180s",
-    "type": "supply",
-    "icon": "Solo_Silo_Stratagem_Icon_Background.svg"
-  },
-  {
-    "name": "B/FLAM-80 Cremator",
-    "code": "DDRDUU",
+    "name": "GL-52 De-Escalator",
+    "code": "DRULR",
     "cooldown": "480s",
     "type": "supply",
-    "icon": "Cremator_Stratagem_Icon_Background.svg"
-  },
-  {
-    "name": "CQC-1 One True Flag",
-    "code": "DLRRU",
-    "cooldown": "480s",
-    "type": "supply",
-    "icon": "One_True_Flag_Stratagem_Icon_Background.svg"
-  },
-  {
-    "name": "GL-28 Belt-Fed Grenade Launcher",
-    "code": "DLULUU",
-    "cooldown": "480s",
-    "type": "supply",
-    "icon": "Belt-Fed_Grenade_Launcher_Stratagem_Icon_Background.svg"
+    "icon": "De-Escalator_Stratagem_Icon_Background.svg"
   },
   {
     "name": "M-1000 Maxigun",
@@ -369,6 +355,41 @@
     "cooldown": "480s",
     "type": "supply",
     "icon": "Meltagun_Stratagem_Icon_Background.svg"
+  },
+  {
+    "name": "DI-2 Shield Piercer",
+    "code": "DULRDU",
+    "cooldown": "480s",
+    "type": "supply",
+    "icon": "Shield_Piercer_Stratagem_Icon_Background.svg"
+  },
+  {
+    "name": "B/FLAM-80 Cremator",
+    "code": "DDRDUU",
+    "cooldown": "480s",
+    "type": "supply",
+    "icon": "Cremator_Stratagem_Icon_Background.svg"
+  },
+  {
+    "name": "GL-28 Belt-Fed Grenade Launcher",
+    "code": "DLULUU",
+    "cooldown": "480s",
+    "type": "supply",
+    "icon": "Belt-Fed_Grenade_Launcher_Stratagem_Icon_Background.svg"
+  },
+  {
+    "name": "CQC-1 One True Flag",
+    "code": "DLRRU",
+    "cooldown": "480s",
+    "type": "supply",
+    "icon": "One_True_Flag_Stratagem_Icon_Background.svg"
+  },
+  {
+    "name": "LAS-44 Nova",
+    "code": "DLRDD",
+    "cooldown": "480s",
+    "type": "supply",
+    "icon": "Nova_Stratagem_Icon_Background.svg"
   },
   {
     "name": "B-1 Supply Pack",
@@ -460,6 +481,27 @@
     "cooldown": "480s",
     "type": "supply",
     "icon": "Warp_Pack_Stratagem_Icon_Background.svg"
+  },
+  {
+    "name": "B/MD C4 Pack",
+    "code": "DRUURU",
+    "cooldown": "480s",
+    "type": "supply",
+    "icon": "C4_Pack_Stratagem_Icon_Background.svg"
+  },
+  {
+    "name": "MS-11 Solo Silo",
+    "code": "DURDD",
+    "cooldown": "180s",
+    "type": "supply",
+    "icon": "Solo_Silo_Stratagem_Icon_Background.svg"
+  },
+  {
+    "name": "BOM-30 Stone Burner",
+    "code": "DRUDD",
+    "cooldown": "300s",
+    "type": "supply",
+    "icon": "Stone_Burner_Stratagem_Icon_Background.svg"
   },
   {
     "name": "M-104 Incinerator FRV",
@@ -651,6 +693,13 @@
     "icon": "Anti-Tank_Emplacement_Stratagem_Icon_Background.svg"
   },
   {
+    "name": "Call In Super Destroyer",
+    "code": "UUDDLRLR",
+    "cooldown": "N/A",
+    "type": "mission",
+    "icon": "Call_In_Super_Destroyer_Stratagem_Icon_Background.svg"
+  },
+  {
     "name": "Reinforce",
     "code": "UDRLU",
     "cooldown": "0s",
@@ -679,11 +728,49 @@
     "icon": "Eagle_Rearm_Stratagem_Icon_Background.svg"
   },
   {
-    "name": "Call In Super Destroyer",
-    "code": "UUDDLRLR",
+    "name": "Seismic Probe",
+    "code": "UULRDD",
     "cooldown": "N/A",
     "type": "mission",
-    "icon": "Call_In_Super_Destroyer_Stratagem_Icon_Background.svg"
+    "icon": "Seismic_Probe_Stratagem_Icon_Background.svg"
+  },
+  {
+    "name": "SSSD Delivery",
+    "code": "DDDUU",
+    "cooldown": "8s",
+    "type": "mission",
+    "icon": "Upload_Data_Stratagem_Icon_Background.svg",
+    "also": [
+      "DDDDDUU"
+    ]
+  },
+  {
+    "name": "SEAF Artillery",
+    "code": "RUUD",
+    "cooldown": "14s",
+    "type": "mission",
+    "icon": "SEAF_Artillery_Stratagem_Icon_Background.svg"
+  },
+  {
+    "name": "NUX-223 Hellbomb",
+    "code": "DULDURDU",
+    "cooldown": "30s",
+    "type": "mission",
+    "icon": "Hellbomb_Stratagem_Icon_Background.svg"
+  },
+  {
+    "name": "Super Earth Flag",
+    "code": "DUDU",
+    "cooldown": "N/A",
+    "type": "mission",
+    "icon": "Super_Earth_Flag_Stratagem_Icon_Background.svg"
+  },
+  {
+    "name": "Upload Data",
+    "code": "LRUUU",
+    "cooldown": "N/A",
+    "type": "mission",
+    "icon": "Upload_Data_Stratagem_Icon_Background.svg"
   },
   {
     "name": "Tectonic Drill",
@@ -693,30 +780,16 @@
     "icon": "Tectonic_Drill_Stratagem_Icon_Background.svg"
   },
   {
+    "name": "Tactical Video Camera",
+    "code": "RDDULLU",
+    "cooldown": "N/A",
+    "type": "mission",
+    "icon": "Tactical_Video_Camera_Stratagem_Icon_Background.svg"
+  },
+  {
     "name": "Cargo Container",
     "code": "UUDDRD",
     "cooldown": "0s",
-    "type": "mission",
-    "icon": "Cargo_Container_Stratagem_Icon_Background.svg"
-  },
-  {
-    "name": "Activate E-711 Extraction Drill",
-    "code": "DDLLDD",
-    "cooldown": "0s",
-    "type": "mission",
-    "icon": "Drill_Stratagem_Icon_Background.svg"
-  },
-  {
-    "name": "Aquifer Drill",
-    "code": "LLLUDRDD",
-    "cooldown": "0s",
-    "type": "mission",
-    "icon": "Drill_Stratagem_Icon_Background.svg"
-  },
-  {
-    "name": "Portable Comms Relay",
-    "code": "UUDDLLD",
-    "cooldown": "N/A",
     "type": "mission",
     "icon": "Cargo_Container_Stratagem_Icon_Background.svg"
   },
@@ -728,11 +801,18 @@
     "icon": "Upload_Data_Stratagem_Icon_Background.svg"
   },
   {
-    "name": "Tactical Video Camera",
-    "code": "RDDULLU",
+    "name": "Prospecting Drill",
+    "code": "DDLRDD",
+    "cooldown": "0s",
+    "type": "mission",
+    "icon": "Drill_Stratagem_Icon_Background.svg"
+  },
+  {
+    "name": "Portable Comms Relay",
+    "code": "UUDDLLD",
     "cooldown": "N/A",
     "type": "mission",
-    "icon": "Tactical_Video_Camera_Stratagem_Icon_Background.svg"
+    "icon": "Cargo_Container_Stratagem_Icon_Background.svg"
   },
   {
     "name": "Hive Breaker Drill",
@@ -749,56 +829,18 @@
     "icon": "Dark_Fluid_Vessel_Stratagem_Icon_Background.svg"
   },
   {
-    "name": "NUX-223 Hellbomb",
-    "code": "DULDURDU",
-    "cooldown": "30s",
-    "type": "mission",
-    "icon": "Hellbomb_Stratagem_Icon_Background.svg"
-  },
-  {
-    "name": "Prospecting Drill",
-    "code": "DDLRDD",
+    "name": "Aquifer Drill",
+    "code": "LLLUDRDD",
     "cooldown": "0s",
     "type": "mission",
     "icon": "Drill_Stratagem_Icon_Background.svg"
   },
   {
-    "name": "Seismic Probe",
-    "code": "UULRDD",
-    "cooldown": "N/A",
+    "name": "Activate E-711 Extraction Drill",
+    "code": "DDLLDD",
+    "cooldown": "0s",
     "type": "mission",
-    "icon": "Seismic_Probe_Stratagem_Icon_Background.svg"
-  },
-  {
-    "name": "Super Earth Flag",
-    "code": "DUDU",
-    "cooldown": "N/A",
-    "type": "mission",
-    "icon": "Super_Earth_Flag_Stratagem_Icon_Background.svg"
-  },
-  {
-    "name": "SSSD Delivery",
-    "code": "DDDUU",
-    "cooldown": "8s",
-    "type": "mission",
-    "icon": "Upload_Data_Stratagem_Icon_Background.svg",
-    "also": [
-      "DDDDDUU"
-    ]
-  },
-  {
-    "name": "Upload Data",
-    "code": "LRUUU",
-    "cooldown": "N/A",
-    "type": "mission",
-    "icon": "Upload_Data_Stratagem_Icon_Background.svg"
-  },
-  {
-    "name": "SEAF Artillery",
-    "code": "RUUD",
-    "cooldown": "14s",
-    "type": "mission",
-    "icon": "SEAF_Artillery_Stratagem_Icon_Background.svg"
+    "icon": "Drill_Stratagem_Icon_Background.svg"
   },
   {
     "name": "Orbital Illumination Flare",
@@ -806,33 +848,5 @@
     "cooldown": "N/A",
     "type": "mission",
     "icon": "Orbital_Illumination_Flare_Stratagem_Icon_Background.svg"
-  },
-  {
-    "name": "Eagle Fly By",
-    "code": "UDDUUDDUU",
-    "cooldown": "N/A",
-    "type": "offensive",
-    "icon": "Eagle_Fly_By_Stratagem_Icon_Background.svg"
-  },
-  {
-    "name": "Orbital Confetti",
-    "code": "RDDUUDDUU",
-    "cooldown": "80s",
-    "type": "offensive",
-    "icon": "Orbital_Confetti_Stratagem_Icon_Background.svg"
-  },
-  {
-    "name": "AMW-20 Apex",
-    "code": "DLLUDL",
-    "cooldown": "480s",
-    "type": "supply",
-    "icon": "Apex_Stratagem_Icon_Background.svg"
-  },
-  {
-    "name": "LAS-44 Nova",
-    "code": "DLRDD",
-    "cooldown": "480s",
-    "type": "supply",
-    "icon": "Nova_Stratagem_Icon_Background.svg"
   }
 ]

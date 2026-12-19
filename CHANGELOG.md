@@ -4,6 +4,14 @@ What changed in each version of the plugin, newest first. The versions follow [s
 
 ## [Unreleased]
 
+### Added
+
+- **Two new stratagems.** The DI-2 Shield Piercer and the BOM-30 Stone Burner are read and shown on the keys, with their icons taken from the game's files and their codes and cooldowns from the wiki.
+
+### Changed
+
+- **EAT-700 Expendable Napalm cooldown:** 100 seconds instead of 140, as the wiki now gives it.
+
 ## [0.7.3] - 2026-12-12
 
 ### Fixed
