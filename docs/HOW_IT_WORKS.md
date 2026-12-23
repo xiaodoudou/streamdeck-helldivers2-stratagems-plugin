@@ -28,7 +28,7 @@ When the game runs, the plugin finds its window by process ID and keeps the wind
 
 The plugin captures only a narrow strip of the screen: the column of stratagem icons and the start of their status lines, from 3% of the window's height down to its bottom. The capture is a GDI copy of that region (`BitBlt`). By default it scans every 150 ms, and every 50 ms for four seconds after a call-in.
 
-The rows of the menu sit at fixed places. At 2560x1440 the first icon's top is at 108 px, the rows are 70 px apart, and an icon is 57 px wide; at other resolutions everything is scaled by the window's height, and by the HUD's scale (see [HUD scale and curve](#hud-scale-and-curve)). The default HUD fits 13 rows; past the 13th, the plugin reads on until two empty places in a row, so the longer menus of a smaller HUD are read whole. For each row, the matcher:
+At 2560x1440 the first icon of the menu has its top at 108 px and is 57 px wide. The rows are up to 70 px apart and the game draws them closer in a long menu (58.8 px with ten rows), so the plugin measures the spacing on the menu itself, anywhere from 50 to 80 px; at other resolutions everything is scaled by the window's height, and by the HUD's scale (see [HUD scale and curve](#hud-scale-and-curve)). The default HUD fits 13 rows; past the 13th, the plugin reads on until two empty places in a row, so the longer menus of a smaller HUD are read whole. For each row, the matcher:
 
 1. ranks every known icon on a 24x24 copy, which is cheap, and keeps the best five;
 2. scores those five at full size, on the glyph only, because stratagems of the same family share the coloured frame;
