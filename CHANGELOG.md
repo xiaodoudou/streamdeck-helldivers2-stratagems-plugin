@@ -4,6 +4,17 @@ What changed in each version of the plugin, newest first. The versions follow [s
 
 ## [Unreleased]
 
+## [0.7.6] - 2026-12-23
+
+### Added
+
+- **Three Buzzard stratagems.** Buzzard Napalm Barrage, Buzzard Mini-Nuke Strike and Buzzard Rearm are read and shown on the keys.
+
+### Fixed
+
+- **Long stratagem menus not being read.** With ten stratagems in the menu the game draws the rows closer together, and the plugin stopped after the first few, so the Setup keys did nothing. It now reads them all.
+- **Wrong code for the Incinerator FRV on some missions.** The game can give it a different code from the usual one. The plugin now knows both.
+
 ## [0.7.5] - 2026-12-23
 
 ### Fixed
@@ -216,7 +227,8 @@ The first version.
 - **A Clear Stratagem Slots key** that empties every slot until the next scan.
 - **Settings on the Scan key**, shared by every key: the scan period, the inputs, the timings, and the game's resolution for when its window can't be measured (the panel shows the size the plugin found).
 
-[Unreleased]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.7.5...dev
+[Unreleased]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.7.6...dev
+[0.7.6]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.7.5...v0.7.6
 [0.7.5]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.7.4...v0.7.5
 [0.7.4]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.7.3...v0.7.4
 [0.7.3]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.7.2...v0.7.3
