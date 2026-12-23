@@ -956,7 +956,7 @@ impl Plugin {
     fn left(&self, v: &SlotView, now: Instant) -> Option<Left> {
         let r = v.ready.filter(|_| self.seconds && v.status == Status::Cooldown)?;
         // the game's "T-00:09" holds 9 until 9 s are left, and the end is its timer's 0 (see engine TIMER_ROUNDING)
-        let secs = r.at.saturating_duration_since(now).as_secs_f32().floor() as u32;
+        let secs = r.at.saturating_duration_since(now).as_secs() as u32;
         (secs > 0).then_some((secs, r.timed))
     }
 
@@ -2253,7 +2253,7 @@ mod tests {
         assert_eq!(pixels(&mut p, "one"), pixels(&mut p, "slot"), "ready: across the whole key");
         // cooling down: the fill and the seconds left, as on the slot key
         let laser = p.loadout[3].as_ref().expect("the Orbital Laser").index;
-        let ready = Some(engine::ReadyAt { at: Instant::now() + Duration::from_secs(40), timed: true });
+        let ready = Some(engine::ReadyAt { at: Instant::now() + Duration::from_millis(40_500), timed: true }); // mid-second: both paints show 40
         p.loadout[3] = Some(SlotView { ready, ..sv(laser, Status::Cooldown, 0.5, None) });
         assert_eq!(pixels(&mut p, "one"), pixels(&mut p, "slot"), "cooling down");
         // not read yet: the waiting signal across the whole key
@@ -2343,6 +2343,11 @@ mod tests {
         let v = sv(0, Status::Cooldown, 0.5, None);
         let (w, h, plain) = decode(&icon_png(&icon(), &v, None).expect("drawn"));
         let (_, _, counted) = decode(&icon_png(&icon(), &v, Some((45, true))).expect("drawn"));
+        let just_under = SlotView {
+            ready: Some(engine::ReadyAt { at: now + Duration::from_secs(40) - Duration::from_micros(1), timed: true }),
+            ..sv(0, Status::Cooldown, 0.5, None)
+        };
+        assert_eq!(p.left(&just_under, now), Some((39, true)), "never rounded up to the next second");
         let row = |px: &[u8], y: usize| -> f32 { (0..w).map(|x| px[(y * w + x) * 4] as f32).sum::<f32>() / w as f32 };
         assert_eq!(row(&counted, 2), row(&plain, 2), "the top is left alone");
         let cream = (0..w).filter(|&x| counted[(h / 2 * w + x) * 4] as f32 == CREAM[0]).count();
