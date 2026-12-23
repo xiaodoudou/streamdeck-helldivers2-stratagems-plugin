@@ -135,7 +135,11 @@ fn card(data: &Path, inputs: &[String]) {
             let t = Instant::now();
             let read = m.read_card(&frame.crop(x0 as isize, y0 as isize, x1 - x0, y1 - y0), frame.h, (x0, y0));
             let what = read.map_or("no card".to_string(), |c| {
-                c.iter().map(|&(i, sure)| format!("{}{}", m.catalog[i].name, if sure { "" } else { "?" })).collect::<Vec<_>>().join(", ")
+                c.slots
+                    .iter()
+                    .map(|s| s.map_or("-".to_string(), |(i, sure)| format!("{}{}", m.catalog[i].name, if sure { "" } else { "?" })))
+                    .collect::<Vec<_>>()
+                    .join(", ")
             });
             println!("{}: {what} ({:.1} ms)", f.file_name().unwrap_or_default().to_string_lossy(), t.elapsed().as_secs_f64() * 1000.0);
         }

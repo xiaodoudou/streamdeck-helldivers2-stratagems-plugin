@@ -65,9 +65,9 @@ type IconKey = (usize, Status, u8, u64, Option<Left>);
 type Left = (u32, bool);
 
 enum Event {
-    Loadout(Loadout, Vec<usize>), // the menu slots, and the player's chosen loadout (see Engine::chosen)
-    State(GameState),             // whether the game can be read, and whether a mission is on
-    Standby(bool),                // the game is not running: nothing is scanned until it starts
+    Loadout(Loadout, Vec<Option<usize>>), // the menu slots, and the player's chosen loadout (see Engine::chosen)
+    State(GameState),                     // whether the game can be read, and whether a mission is on
+    Standby(bool),                        // the game is not running: nothing is scanned until it starts
 
     Done { context: String, result: Result<(), String> },
 }
@@ -723,7 +723,7 @@ fn describe(l: &Loadout, names: &[String]) -> String {
 struct Plugin {
     keys: HashMap<String, Key>,
     loadout: Loadout,
-    chosen: Vec<usize>, // the player's loadout as read from the card: the stratagem each slot holds, in the order chosen
+    chosen: Vec<Option<usize>>, // the player's loadout as read from the card, in the order chosen (see Engine::chosen)
     catalog: Vec<Stratagem>,
     icons: HashMap<IconKey, String>,
     setups: HashMap<Vec<Cell>, String>, // Stratagem Setup pictures, by what their places show
@@ -904,20 +904,31 @@ impl Plugin {
     }
 
     /// Where the player's loadout stratagem `k` (0: the first one chosen) is in the menu. The loadout stratagems sit
-    /// together, in the order chosen, after any a mission gives, so once the first is found by what it is (the card
-    /// says which stratagem that is), the k-th follows it. This holds even when a mission puts a stratagem among them
-    /// that the reader can't place, or one a player could have chosen, which counting the menu would stumble on.
-    /// Without a card (the plugin started inside a mission), or with one the menu read in full doesn't match (an older
-    /// loadout), it falls back to counting the stratagems a player chooses, in menu order, skipping the ones every
+    /// together, in the order chosen, after any a mission gives, so once one of them is found by what it is (the card
+    /// says which stratagem that is), the others are placed from it. This holds even when a mission puts a stratagem
+    /// among them that the reader can't place, or one a player could have chosen, which counting the menu would stumble
+    /// on. Without a card (the plugin started inside a mission), or with one the menu read in full doesn't match (an
+    /// older loadout), it falls back to counting the stratagems a player chooses, in menu order, skipping the ones every
     /// mission gives. Waiting while the loadout has not been read yet.
     fn loadout_slot(&self, k: usize) -> Place {
-        if let Some(&first) = self.chosen.first() {
+        if let Some((n0, anchor)) = self.chosen.iter().enumerate().find_map(|(n, &c)| Some((n, c?))) {
             let read = self.loadout.len() >= MENU_OPEN_ROWS && self.loadout.iter().all(Option::is_some);
-            let holds = |s: usize, index: usize| self.loadout.get(s).and_then(Option::as_ref).is_some_and(|v| v.index == index);
-            match (0..self.loadout.len()).find(|&s| holds(s, first)) {
+            let row = |s: usize| self.loadout.get(s).and_then(Option::as_ref);
+            let players = |v: &SlotView| !self.catalog[v.index].mission;
+            let known = self.chosen.iter().rposition(Option::is_some).map_or(0, |n| n + 1);
+            // a place the card doesn't tell can hold any of the player's stratagems
+            let fits = |s0: usize| {
+                let mut places = self.chosen[..known].iter().enumerate();
+                places.all(|(n, c)| row(s0 + n).is_some_and(|v| c.map_or_else(|| players(v), |index| v.index == index)))
+            };
+            let found = (0..self.loadout.len()).find(|&s| row(s).is_some_and(|v| v.index == anchor));
+            match found.map(|s| s.checked_sub(n0)) {
                 // with rows still unread, the first one found is enough; read in full, the menu must hold the whole card
-                Some(s0) if !read || self.chosen.iter().enumerate().all(|(n, &index)| holds(s0 + n, index)) => {
-                    return if k < self.chosen.len() { Place::At(s0 + k) } else { Place::Missing };
+                Some(Some(s0)) if !read || fits(s0) => {
+                    let told = self.chosen.get(k).is_some_and(Option::is_some);
+                    // past what the card tells: the fourth not read, or a loadout of fewer
+                    let there = self.loadout.get(s0 + k).is_some_and(|v| v.as_ref().is_none_or(players));
+                    return if told || there { Place::At(s0 + k) } else { Place::Missing };
                 }
                 None if !read => return Place::Waiting, // not on screen yet, so none is placed
                 _ => {}
@@ -2172,7 +2183,7 @@ mod tests {
         let mut p = plugin_with(&menu);
         p.chosen = ["Orbital Laser", "LAS-98 Laser Cannon", "LIFT-182 Warp Pack", "EXO-45 Patriot Exosuit"]
             .iter()
-            .map(|name| p.catalog.iter().position(|s| s.name == *name).unwrap_or_else(|| panic!("no {name}")))
+            .map(|name| Some(p.catalog.iter().position(|s| s.name == *name).unwrap_or_else(|| panic!("no {name}"))))
             .collect();
         assert_eq!((0..4).map(|k| p.loadout_slot(k)).collect::<Vec<_>>(), [Place::At(6), Place::At(7), Place::At(8), Place::At(9)],);
         assert_eq!(p.loadout_slot(4), Place::Missing, "the loadout has four");
@@ -2213,9 +2224,23 @@ mod tests {
         // no card (started mid-mission): counting skips Confetti, flagged as the game's in the catalog
         let at = [Place::At(4), Place::At(5), Place::At(6), Place::At(7)];
         assert_eq!((0..4).map(|k| p.loadout_slot(k)).collect::<Vec<_>>(), at);
-        p.chosen =
-            menu[4..].iter().map(|name| p.catalog.iter().position(|s| s.name == *name).unwrap_or_else(|| panic!("no {name}"))).collect();
+        p.chosen = menu[4..]
+            .iter()
+            .map(|name| Some(p.catalog.iter().position(|s| s.name == *name).unwrap_or_else(|| panic!("no {name}"))))
+            .collect();
         assert_eq!((0..4).map(|k| p.loadout_slot(k)).collect::<Vec<_>>(), at, "with the card");
+        // an icon the card reader couldn't make out, whichever it is, moves none of them
+        let whole = p.chosen.clone();
+        for unread in 0..4 {
+            p.chosen = whole.clone();
+            p.chosen[unread] = None;
+            assert_eq!((0..4).map(|k| p.loadout_slot(k)).collect::<Vec<_>>(), at, "without {}", menu[4 + unread]);
+        }
+        // a loadout of three, the last box empty: what the mission hands out after it is not the fourth
+        let mut p =
+            plugin_with(&["Reinforce", "Resupply", "Orbital Laser", "Orbital Gas Strike", "LIFT-182 Warp Pack", "NUX-223 Hellbomb"]);
+        p.chosen = (2..5).map(|s| p.loadout[s].as_ref().map(|v| v.index)).chain([None]).collect();
+        assert_eq!((2..4).map(|k| p.loadout_slot(k)).collect::<Vec<_>>(), [Place::At(4), Place::Missing]);
     }
 
     #[test]
