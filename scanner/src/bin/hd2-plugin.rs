@@ -2203,11 +2203,9 @@ mod tests {
         // no card (started mid-mission): counting skips Confetti, flagged as the game's in the catalog
         let at = [Place::At(4), Place::At(5), Place::At(6), Place::At(7)];
         assert_eq!((0..4).map(|k| p.loadout_slot(k)).collect::<Vec<_>>(), at);
-        p.chosen = menu[4..]
-            .iter()
-            .map(|name| p.catalog.iter().position(|s| s.name == *name).unwrap_or_else(|| panic!("no {name}")))
-            .collect();
-        assert_eq!((0..4).map(|k| p.loadout_slot(k)).collect::<Vec<_>>(), [Place::At(4), Place::At(5), Place::At(6), Place::At(7)]);
+        p.chosen =
+            menu[4..].iter().map(|name| p.catalog.iter().position(|s| s.name == *name).unwrap_or_else(|| panic!("no {name}"))).collect();
+        assert_eq!((0..4).map(|k| p.loadout_slot(k)).collect::<Vec<_>>(), at, "with the card");
     }
 
     #[test]
