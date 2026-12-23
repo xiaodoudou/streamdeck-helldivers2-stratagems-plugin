@@ -15,7 +15,7 @@ use crate::game_settings::{GameHud, GameKeys, Watcher};
 use crate::img::Img;
 use crate::input;
 pub use crate::matcher::Badge;
-use crate::matcher::{Kind, Matcher, Row, card_box, hud_scale_box, menu_box};
+use crate::matcher::{Matcher, Row, card_box, hud_scale_box, menu_box};
 pub use crate::status::Status;
 
 const UNSURE_FACTOR: u32 = 3; // a lookalike-close reading must top its slot this many times longer
@@ -507,9 +507,10 @@ impl Engine {
     }
 
     /// The stratagems the player chose on the loadout screen, in the order chosen (0: the first), from the last card
-    /// read the same twice; empty when none has been. They are kept once the card leaves the screen, for the whole
-    /// mission (see forget). The Stratagem Setup key binds to these, so a stratagem a mission adds among them, even
-    /// one the reader cannot place, does not move the loadout positions along.
+    /// read the same twice; empty when none has been. They are kept once the card leaves the screen, until the next
+    /// card, the game closing or a loadout screen left without a mission (see forget): a long look at the map takes
+    /// the HUD away like the mission's end does. The Stratagem Setup key binds to these, so a stratagem a mission adds
+    /// among them, even one the reader cannot place, does not move the loadout positions along.
     pub fn chosen(&self) -> Vec<usize> {
         self.chosen.clone()
     }
@@ -553,8 +554,8 @@ impl Engine {
         self.matcher.reset();
     }
 
-    /// The mission is over, or the game closed: clear the slots and forget what the player chose, which only the next
-    /// loadout screen tells. The Clear key only clears: the loadout chosen still holds for the rest of the mission.
+    /// The game closed, or the loadout screen was left without a mission: clear the slots and forget what the player
+    /// chose, which only the next loadout screen tells. The Clear key only clears: the loadout chosen still holds.
     pub fn forget(&mut self) {
         self.clear();
         self.chosen.clear();
@@ -839,10 +840,10 @@ impl Engine {
         true
     }
 
-    /// Whether the game gives this stratagem (Reinforce, a mission's Hellbomb) rather than the player bringing it.
-    /// The game lists its own first, and only those come into the menu or leave it during a mission.
+    /// Whether the game gives this stratagem (Reinforce, a mission's Hellbomb, an event's) rather than the player
+    /// bringing it. The game lists its own first, and only those come into the menu or leave it during a mission.
     fn given(&self, index: usize) -> bool {
-        self.matcher.catalog[index].kind == Kind::Mission
+        self.matcher.catalog[index].given()
     }
 
     /// The first slot of the run of the player's stratagems that ends just above `slot`: a stratagem coming into
@@ -1087,10 +1088,11 @@ impl Engine {
         if !rows.is_empty() {
             self.last_hud = Some(Instant::now());
         } else if self.last_hud.is_some_and(|t| t.elapsed() > LOBBY_RESET) {
-            // the mission is over: forget it, once, so that a loadout read on the loadout screen afterwards stays
+            // the mission is over, or only the map or a death hid the HUD: clear the slots, once, so that a loadout read
+            // on the loadout screen afterwards stays. What the player chose stays too: only the next card replaces it
             self.last_hud = None;
             if !self.slots.is_empty() {
-                self.forget();
+                self.clear();
                 return true;
             }
         } else if !self.slots.is_empty() && self.mission_slots() == 0 && self.card_seen.is_some_and(|t| t.elapsed() > CARD_KEPT) {
@@ -2436,7 +2438,7 @@ mod tests {
     }
 
     #[test]
-    fn what_the_player_chose_outlasts_the_card_until_the_mission_is_over() {
+    fn what_the_player_chose_outlasts_the_card_until_the_next_one() {
         let mut e = engine();
         let c = card(&e, &["Reinforce", "SoS Beacon", "Resupply", "Orbital Laser", "LIFT-182 Warp Pack"]);
         e.take_card(Some(c.clone()));
@@ -2449,12 +2451,18 @@ mod tests {
         assert_eq!(e.chosen(), want);
         e.clear();
         assert_eq!(e.chosen(), want, "the Clear key leaves the loadout chosen");
-        // a mission, then no HUD long enough: the mission is over and the choice goes with it
+        // issue #43: no HUD for long, which the map or a death can do mid-mission, clears the slots but not the choice
         let reinforce = idx(&e, "Reinforce");
         feed_n(&mut e, &[row(reinforce, 0, Status::Ready)], 2);
         e.last_hud = Some(ago(LOBBY_RESET.as_secs_f32() + 1.0));
-        assert!(feed(&mut e, &[]), "the mission is over");
-        assert!(e.chosen().is_empty());
+        assert!(feed(&mut e, &[]), "the slots go");
+        assert!(e.loadout().is_empty());
+        assert_eq!(e.chosen(), want);
+        // the next card replaces it
+        let c = card(&e, &["Reinforce", "SoS Beacon", "Resupply", "LAS-98 Laser Cannon"]);
+        e.take_card(Some(c.clone()));
+        e.take_card(Some(c));
+        assert_eq!(e.chosen(), [idx(&e, "LAS-98 Laser Cannon")]);
     }
 
     #[test]

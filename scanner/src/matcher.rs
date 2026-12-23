@@ -56,9 +56,17 @@ pub struct Stratagem {
     /// for Automaton ones); `code` is the one typed when the menu hasn't shown which (see Engine::code_from_read).
     #[serde(default)]
     pub also: Vec<String>,
+    /// Handed out by the game though not typed "mission" (an event's Orbital Confetti): no player brings it.
+    #[serde(default)]
+    pub given: bool,
 }
 
 impl Stratagem {
+    /// Whether the game gives it (Reinforce, a mission's Hellbomb, an event's) rather than the player bringing it.
+    pub fn given(&self) -> bool {
+        self.given || self.kind == Kind::Mission
+    }
+
     /// Every code the game may show for it, `code` first.
     pub fn codes(&self) -> impl Iterator<Item = &str> {
         std::iter::once(self.code.as_str()).chain(self.also.iter().map(String::as_str))
@@ -1119,7 +1127,7 @@ mod tests {
     fn png_name_comes_from_the_svg_name() {
         let png = |icon: &str| {
             let (name, code, cooldown, also) = (String::new(), String::new(), String::new(), vec![]);
-            Stratagem { name, code, cooldown, kind: Kind::Supply, icon: icon.into(), also }.png()
+            Stratagem { name, code, cooldown, kind: Kind::Supply, icon: icon.into(), also, given: false }.png()
         };
         assert_eq!(png("Reinforce_Stratagem_Icon_Background.svg"), "Reinforce_Stratagem_Icon_Background.png");
         assert_eq!(png("W.A.S.P._Launcher_Stratagem_Icon_Background.svg"), "W.A.S.P._Launcher_Stratagem_Icon_Background.png");

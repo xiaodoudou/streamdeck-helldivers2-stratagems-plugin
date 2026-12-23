@@ -22,7 +22,7 @@ use hd_scanner::capture::{Source, set_dpi_aware};
 use hd_scanner::data::Data;
 use hd_scanner::engine::{self, Config, Engine, GameState, SlotView, Status};
 use hd_scanner::img::Img;
-use hd_scanner::matcher::{ICON_SIZE, Kind, Matcher};
+use hd_scanner::matcher::{ICON_SIZE, Matcher};
 
 const SLOT: &str = "com.xiaodoudou.helldivers2-stratagems.slot";
 const SCAN: &str = "com.xiaodoudou.helldivers2-stratagems.rescan";
@@ -86,7 +86,7 @@ fn catalog(m: &Matcher) -> Vec<Stratagem> {
     m.catalog
         .iter()
         .enumerate()
-        .map(|(i, s)| Stratagem { name: s.name.clone(), code: s.code.clone(), png: png_rgba(m.icon(i)), mission: s.kind == Kind::Mission })
+        .map(|(i, s)| Stratagem { name: s.name.clone(), code: s.code.clone(), png: png_rgba(m.icon(i)), mission: s.given() })
         .collect()
 }
 
@@ -907,17 +907,20 @@ impl Plugin {
     /// together, in the order chosen, after any a mission gives, so once the first is found by what it is (the card
     /// says which stratagem that is), the k-th follows it. This holds even when a mission puts a stratagem among them
     /// that the reader can't place, or one a player could have chosen, which counting the menu would stumble on.
-    /// Without a card (the plugin started inside a mission) it falls back to counting the stratagems a player chooses,
-    /// in menu order, skipping the ones every mission gives. Waiting while the loadout has not been read yet.
+    /// Without a card (the plugin started inside a mission), or with one the menu read in full doesn't match (an older
+    /// loadout), it falls back to counting the stratagems a player chooses, in menu order, skipping the ones every
+    /// mission gives. Waiting while the loadout has not been read yet.
     fn loadout_slot(&self, k: usize) -> Place {
         if let Some(&first) = self.chosen.first() {
-            if k >= self.chosen.len() {
-                return Place::Missing; // the loadout has fewer stratagems
+            match self.loadout.iter().position(|v| v.as_ref().is_some_and(|s| s.index == first)) {
+                Some(_) if k >= self.chosen.len() => return Place::Missing, // the loadout has fewer stratagems
+                Some(s0) => return Place::At(s0 + k),
+                // the first loadout stratagem is not on screen yet, so none is placed
+                None if self.loadout.len() < MENU_OPEN_ROWS || self.loadout.iter().any(Option::is_none) => {
+                    return Place::Waiting;
+                }
+                None => {}
             }
-            return match self.loadout.iter().position(|v| v.as_ref().is_some_and(|s| s.index == first)) {
-                Some(s0) => Place::At(s0 + k),
-                None => Place::Waiting, // the first loadout stratagem is not on screen yet, so none is placed
-            };
         }
         let mut n = 0;
         for (s, v) in self.loadout.iter().enumerate() {
@@ -2176,6 +2179,35 @@ mod tests {
         let mut early = plugin_with(&["Reinforce", "SoS Beacon", "Resupply"]);
         early.chosen = p.chosen.clone();
         assert_eq!(early.loadout_slot(0), Place::Waiting);
+        // a card from an older loadout, none of it in the menu read in full: the menu is counted instead
+        let mut stale = plugin_with(&["Reinforce", "SoS Beacon", "Resupply", "Orbital Gas Strike", "LIFT-182 Warp Pack"]);
+        stale.chosen = p.chosen.clone();
+        assert_eq!((0..3).map(|k| stale.loadout_slot(k)).collect::<Vec<_>>(), [Place::At(3), Place::At(4), Place::Missing]);
+    }
+
+    #[test]
+    fn the_setup_key_keeps_to_the_card_past_a_gifted_stratagem() {
+        // the menu from issue #43 at extraction: Orbital Confetti (handed out, but typed offensive) and SEAF Artillery
+        // before the loadout. Counting would take Confetti for the first loadout stratagem, moving every key by one
+        let menu = [
+            "Reinforce",
+            "Resupply",
+            "Orbital Confetti",
+            "SEAF Artillery",
+            "Orbital 120mm HE Barrage",
+            "Orbital Gas Strike",
+            "DI-2 Shield Piercer",
+            "LIFT-182 Warp Pack",
+        ];
+        let mut p = plugin_with(&menu);
+        // no card (started mid-mission): counting skips Confetti, flagged as the game's in the catalog
+        let at = [Place::At(4), Place::At(5), Place::At(6), Place::At(7)];
+        assert_eq!((0..4).map(|k| p.loadout_slot(k)).collect::<Vec<_>>(), at);
+        p.chosen = menu[4..]
+            .iter()
+            .map(|name| p.catalog.iter().position(|s| s.name == *name).unwrap_or_else(|| panic!("no {name}")))
+            .collect();
+        assert_eq!((0..4).map(|k| p.loadout_slot(k)).collect::<Vec<_>>(), [Place::At(4), Place::At(5), Place::At(6), Place::At(7)]);
     }
 
     #[test]
