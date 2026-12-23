@@ -56,9 +56,17 @@ pub struct Stratagem {
     /// for Automaton ones); `code` is the one typed when the menu hasn't shown which (see Engine::code_from_read).
     #[serde(default)]
     pub also: Vec<String>,
+    /// Handed out by the game though not typed "mission" (an event's Orbital Confetti): no player brings it.
+    #[serde(default)]
+    pub given: bool,
 }
 
 impl Stratagem {
+    /// Whether the game gives it (Reinforce, a mission's Hellbomb, an event's) rather than the player bringing it.
+    pub fn given(&self) -> bool {
+        self.given || self.kind == Kind::Mission
+    }
+
     /// Every code the game may show for it, `code` first.
     pub fn codes(&self) -> impl Iterator<Item = &str> {
         std::iter::once(self.code.as_str()).chain(self.also.iter().map(String::as_str))
@@ -314,6 +322,16 @@ const CARD_MISSION: (f64, f64, f64, f64) = (80.0, 1037.0, 60.0, 81.3);
 const CARD_LOADOUT: (f64, f64, f64, f64) = (78.0, 1119.0, 98.0, 114.0);
 pub const CARD_COMMON: usize = 3;
 const CARD_LOADOUT_SLOTS: usize = 4;
+
+/// The loadout screen's card as read (see Matcher::read_card).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Card {
+    /// Each place's stratagem and whether it was read surely, in menu order; None: an empty box, or an icon not read.
+    pub slots: Vec<Option<(usize, bool)>>,
+    /// Where the player's own start in `slots`.
+    pub loadout: usize,
+}
+
 const CARD_PAD: f64 = 4.0; // the icons are searched this far around their place
 // glyph score of a stratagem on the card: icons read 0.79 or more, empty boxes and other screens 0.55 at most
 const CARD_MIN: f32 = 0.65;
@@ -666,11 +684,10 @@ impl Matcher {
     }
 
     /// The stratagems on the player's card of the loadout screen that the stratagem menu will start the mission with,
-    /// in its order: the three every mission gives, then the player's four (empty boxes left out; the mission's own
-    /// are not read, see CARD_COMMON), with whether each reading is sure. None when the card is not on screen, which
-    /// its first icon tells: the mission row always starts with Reinforce. `img` is the capture of `card_box`,
-    /// `origin` its top-left in the game frame.
-    pub fn read_card(&self, img: &Img, h: usize, origin: (usize, usize)) -> Option<Vec<(usize, bool)>> {
+    /// in its order: the three every mission gives, then the player's four (the mission's own are not read, see
+    /// CARD_COMMON). None when the card is not on screen, which its first icon tells: the mission row always starts
+    /// with Reinforce. `img` is the capture of `card_box`, `origin` its top-left in the game frame.
+    pub fn read_card(&self, img: &Img, h: usize, origin: (usize, usize)) -> Option<Card> {
         let f = h as f64 / REF_HEIGHT;
         let at = |(x, y, side, step): (f64, f64, f64, f64), k: usize| {
             let size = (side * f).round() as usize;
@@ -683,9 +700,11 @@ impl Matcher {
         if self.catalog[first].name != "Reinforce" || !sure {
             return None;
         }
-        let mission = (1..CARD_COMMON).map_while(|k| at(CARD_MISSION, k));
-        let loadout = (0..CARD_LOADOUT_SLOTS).filter_map(|k| at(CARD_LOADOUT, k));
-        Some(std::iter::once((first, sure)).chain(mission).chain(loadout).collect())
+        let mut slots: Vec<_> = std::iter::once(Some((first, sure))).chain((1..CARD_COMMON).map(|k| at(CARD_MISSION, k))).collect();
+        slots.truncate(slots.iter().rposition(Option::is_some).map_or(0, |k| k + 1));
+        let loadout = slots.len();
+        slots.extend((0..CARD_LOADOUT_SLOTS).map(|k| at(CARD_LOADOUT, k)));
+        Some(Card { slots, loadout })
     }
 
     /// Which stratagem's glyph `win` shows, drawn `size` pixels square somewhere in it, with or without its frame:
@@ -1119,7 +1138,7 @@ mod tests {
     fn png_name_comes_from_the_svg_name() {
         let png = |icon: &str| {
             let (name, code, cooldown, also) = (String::new(), String::new(), String::new(), vec![]);
-            Stratagem { name, code, cooldown, kind: Kind::Supply, icon: icon.into(), also }.png()
+            Stratagem { name, code, cooldown, kind: Kind::Supply, icon: icon.into(), also, given: false }.png()
         };
         assert_eq!(png("Reinforce_Stratagem_Icon_Background.svg"), "Reinforce_Stratagem_Icon_Background.png");
         assert_eq!(png("W.A.S.P._Launcher_Stratagem_Icon_Background.svg"), "W.A.S.P._Launcher_Stratagem_Icon_Background.png");

@@ -826,14 +826,16 @@
     "code": "UDDUUDDUU",
     "cooldown": "N/A",
     "type": "offensive",
-    "icon": "Eagle_Fly_By_Stratagem_Icon_Background.svg"
+    "icon": "Eagle_Fly_By_Stratagem_Icon_Background.svg",
+    "given": true
   },
   {
     "name": "Orbital Confetti",
     "code": "RDDUUDDUU",
     "cooldown": "80s",
     "type": "offensive",
-    "icon": "Orbital_Confetti_Stratagem_Icon_Background.svg"
+    "icon": "Orbital_Confetti_Stratagem_Icon_Background.svg",
+    "given": true
   },
   {
     "name": "AMW-20 Apex",

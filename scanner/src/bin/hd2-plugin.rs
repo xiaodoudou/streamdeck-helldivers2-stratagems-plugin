@@ -22,7 +22,7 @@ use hd_scanner::capture::{Source, set_dpi_aware};
 use hd_scanner::data::Data;
 use hd_scanner::engine::{self, Config, Engine, GameState, SlotView, Status};
 use hd_scanner::img::Img;
-use hd_scanner::matcher::{ICON_SIZE, Kind, Matcher};
+use hd_scanner::matcher::{ICON_SIZE, Matcher};
 
 const SLOT: &str = "com.xiaodoudou.helldivers2-stratagems.slot";
 const SCAN: &str = "com.xiaodoudou.helldivers2-stratagems.rescan";
@@ -65,9 +65,9 @@ type IconKey = (usize, Status, u8, u64, Option<Left>);
 type Left = (u32, bool);
 
 enum Event {
-    Loadout(Loadout, Vec<usize>), // the menu slots, and the player's chosen loadout (see Engine::chosen)
-    State(GameState),             // whether the game can be read, and whether a mission is on
-    Standby(bool),                // the game is not running: nothing is scanned until it starts
+    Loadout(Loadout, Vec<Option<usize>>), // the menu slots, and the player's chosen loadout (see Engine::chosen)
+    State(GameState),                     // whether the game can be read, and whether a mission is on
+    Standby(bool),                        // the game is not running: nothing is scanned until it starts
 
     Done { context: String, result: Result<(), String> },
 }
@@ -86,7 +86,7 @@ fn catalog(m: &Matcher) -> Vec<Stratagem> {
     m.catalog
         .iter()
         .enumerate()
-        .map(|(i, s)| Stratagem { name: s.name.clone(), code: s.code.clone(), png: png_rgba(m.icon(i)), mission: s.kind == Kind::Mission })
+        .map(|(i, s)| Stratagem { name: s.name.clone(), code: s.code.clone(), png: png_rgba(m.icon(i)), mission: s.given() })
         .collect()
 }
 
@@ -723,7 +723,7 @@ fn describe(l: &Loadout, names: &[String]) -> String {
 struct Plugin {
     keys: HashMap<String, Key>,
     loadout: Loadout,
-    chosen: Vec<usize>, // the player's loadout as read from the card: the stratagem each slot holds, in the order chosen
+    chosen: Vec<Option<usize>>, // the player's loadout as read from the card, in the order chosen (see Engine::chosen)
     catalog: Vec<Stratagem>,
     icons: HashMap<IconKey, String>,
     setups: HashMap<Vec<Cell>, String>, // Stratagem Setup pictures, by what their places show
@@ -904,20 +904,35 @@ impl Plugin {
     }
 
     /// Where the player's loadout stratagem `k` (0: the first one chosen) is in the menu. The loadout stratagems sit
-    /// together, in the order chosen, after any a mission gives, so once the first is found by what it is (the card
-    /// says which stratagem that is), the k-th follows it. This holds even when a mission puts a stratagem among them
-    /// that the reader can't place, or one a player could have chosen, which counting the menu would stumble on.
-    /// Without a card (the plugin started inside a mission) it falls back to counting the stratagems a player chooses,
-    /// in menu order, skipping the ones every mission gives. Waiting while the loadout has not been read yet.
+    /// together, in the order chosen, after any a mission gives, so once one of them is found by what it is (the card
+    /// says which stratagem that is), the others are placed from it. This holds even when a mission puts a stratagem
+    /// among them that the reader can't place, or one a player could have chosen, which counting the menu would stumble
+    /// on. Without a card (the plugin started inside a mission), or with one the menu read in full doesn't match (an
+    /// older loadout), it falls back to counting the stratagems a player chooses, in menu order, skipping the ones every
+    /// mission gives. Waiting while the loadout has not been read yet.
     fn loadout_slot(&self, k: usize) -> Place {
-        if let Some(&first) = self.chosen.first() {
-            if k >= self.chosen.len() {
-                return Place::Missing; // the loadout has fewer stratagems
-            }
-            return match self.loadout.iter().position(|v| v.as_ref().is_some_and(|s| s.index == first)) {
-                Some(s0) => Place::At(s0 + k),
-                None => Place::Waiting, // the first loadout stratagem is not on screen yet, so none is placed
+        if let Some((n0, anchor)) = self.chosen.iter().enumerate().find_map(|(n, &c)| Some((n, c?))) {
+            let read = self.loadout.len() >= MENU_OPEN_ROWS && self.loadout.iter().all(Option::is_some);
+            let row = |s: usize| self.loadout.get(s).and_then(Option::as_ref);
+            let players = |v: &SlotView| !self.catalog[v.index].mission;
+            let known = self.chosen.iter().rposition(Option::is_some).map_or(0, |n| n + 1);
+            // a place the card doesn't tell can hold any of the player's stratagems
+            let fits = |s0: usize| {
+                let mut places = self.chosen[..known].iter().enumerate();
+                places.all(|(n, c)| row(s0 + n).is_some_and(|v| c.map_or_else(|| players(v), |index| v.index == index)))
             };
+            let found = (0..self.loadout.len()).find(|&s| row(s).is_some_and(|v| v.index == anchor));
+            match found.map(|s| s.checked_sub(n0)) {
+                // with rows still unread, the first one found is enough; read in full, the menu must hold the whole card
+                Some(Some(s0)) if !read || fits(s0) => {
+                    let told = self.chosen.get(k).is_some_and(Option::is_some);
+                    // past what the card tells: the fourth not read, or a loadout of fewer
+                    let there = self.loadout.get(s0 + k).is_some_and(|v| v.as_ref().is_none_or(players));
+                    return if told || there { Place::At(s0 + k) } else { Place::Missing };
+                }
+                None if !read => return Place::Waiting, // not on screen yet, so none is placed
+                _ => {}
+            }
         }
         let mut n = 0;
         for (s, v) in self.loadout.iter().enumerate() {
@@ -953,7 +968,7 @@ impl Plugin {
     fn left(&self, v: &SlotView, now: Instant) -> Option<Left> {
         let r = v.ready.filter(|_| self.seconds && v.status == Status::Cooldown)?;
         // the game's "T-00:09" holds 9 until 9 s are left, and the end is its timer's 0 (see engine TIMER_ROUNDING)
-        let secs = r.at.saturating_duration_since(now).as_secs_f32().floor() as u32;
+        let secs = r.at.saturating_duration_since(now).as_secs() as u32;
         (secs > 0).then_some((secs, r.timed))
     }
 
@@ -2168,7 +2183,7 @@ mod tests {
         let mut p = plugin_with(&menu);
         p.chosen = ["Orbital Laser", "LAS-98 Laser Cannon", "LIFT-182 Warp Pack", "EXO-45 Patriot Exosuit"]
             .iter()
-            .map(|name| p.catalog.iter().position(|s| s.name == *name).unwrap_or_else(|| panic!("no {name}")))
+            .map(|name| Some(p.catalog.iter().position(|s| s.name == *name).unwrap_or_else(|| panic!("no {name}"))))
             .collect();
         assert_eq!((0..4).map(|k| p.loadout_slot(k)).collect::<Vec<_>>(), [Place::At(6), Place::At(7), Place::At(8), Place::At(9)],);
         assert_eq!(p.loadout_slot(4), Place::Missing, "the loadout has four");
@@ -2176,6 +2191,56 @@ mod tests {
         let mut early = plugin_with(&["Reinforce", "SoS Beacon", "Resupply"]);
         early.chosen = p.chosen.clone();
         assert_eq!(early.loadout_slot(0), Place::Waiting);
+        // a card from an older loadout, none of it in the menu read in full: the menu is counted instead
+        let mut stale = plugin_with(&["Reinforce", "SoS Beacon", "Resupply", "Orbital Gas Strike", "LIFT-182 Warp Pack"]);
+        stale.chosen = p.chosen.clone();
+        assert_eq!((0..3).map(|k| stale.loadout_slot(k)).collect::<Vec<_>>(), [Place::At(3), Place::At(4), Place::Missing]);
+        // its first stratagem was brought again, in another place: the rest of the card doesn't follow it
+        let again = ["Reinforce", "SoS Beacon", "Resupply", "Orbital Gas Strike", "Orbital Laser", "LIFT-182 Warp Pack"];
+        let mut moved = plugin_with(&again);
+        moved.chosen = p.chosen.clone();
+        assert_eq!((0..3).map(|k| moved.loadout_slot(k)).collect::<Vec<_>>(), [Place::At(3), Place::At(4), Place::At(5)]);
+        // brought last: the menu ends before the card does
+        let mut last = plugin_with(&again[..5]);
+        last.chosen = p.chosen.clone();
+        assert_eq!((0..2).map(|k| last.loadout_slot(k)).collect::<Vec<_>>(), [Place::At(3), Place::At(4)]);
+    }
+
+    #[test]
+    fn the_setup_key_keeps_to_the_card_past_a_gifted_stratagem() {
+        // the menu from issue #43 at extraction: Orbital Confetti (handed out, but typed offensive) and SEAF Artillery
+        // before the loadout. Counting would take Confetti for the first loadout stratagem, moving every key by one
+        let menu = [
+            "Reinforce",
+            "Resupply",
+            "Orbital Confetti",
+            "SEAF Artillery",
+            "Orbital 120mm HE Barrage",
+            "Orbital Gas Strike",
+            "DI-2 Shield Piercer",
+            "LIFT-182 Warp Pack",
+        ];
+        let mut p = plugin_with(&menu);
+        // no card (started mid-mission): counting skips Confetti, flagged as the game's in the catalog
+        let at = [Place::At(4), Place::At(5), Place::At(6), Place::At(7)];
+        assert_eq!((0..4).map(|k| p.loadout_slot(k)).collect::<Vec<_>>(), at);
+        p.chosen = menu[4..]
+            .iter()
+            .map(|name| Some(p.catalog.iter().position(|s| s.name == *name).unwrap_or_else(|| panic!("no {name}"))))
+            .collect();
+        assert_eq!((0..4).map(|k| p.loadout_slot(k)).collect::<Vec<_>>(), at, "with the card");
+        // an icon the card reader couldn't make out, whichever it is, moves none of them
+        let whole = p.chosen.clone();
+        for unread in 0..4 {
+            p.chosen = whole.clone();
+            p.chosen[unread] = None;
+            assert_eq!((0..4).map(|k| p.loadout_slot(k)).collect::<Vec<_>>(), at, "without {}", menu[4 + unread]);
+        }
+        // a loadout of three, the last box empty: what the mission hands out after it is not the fourth
+        let mut p =
+            plugin_with(&["Reinforce", "Resupply", "Orbital Laser", "Orbital Gas Strike", "LIFT-182 Warp Pack", "NUX-223 Hellbomb"]);
+        p.chosen = (2..5).map(|s| p.loadout[s].as_ref().map(|v| v.index)).chain([None]).collect();
+        assert_eq!((2..4).map(|k| p.loadout_slot(k)).collect::<Vec<_>>(), [Place::At(4), Place::Missing]);
     }
 
     #[test]
@@ -2223,7 +2288,7 @@ mod tests {
         assert_eq!(pixels(&mut p, "one"), pixels(&mut p, "slot"), "ready: across the whole key");
         // cooling down: the fill and the seconds left, as on the slot key
         let laser = p.loadout[3].as_ref().expect("the Orbital Laser").index;
-        let ready = Some(engine::ReadyAt { at: Instant::now() + Duration::from_secs(40), timed: true });
+        let ready = Some(engine::ReadyAt { at: Instant::now() + Duration::from_millis(40_500), timed: true }); // mid-second: both paints show 40
         p.loadout[3] = Some(SlotView { ready, ..sv(laser, Status::Cooldown, 0.5, None) });
         assert_eq!(pixels(&mut p, "one"), pixels(&mut p, "slot"), "cooling down");
         // not read yet: the waiting signal across the whole key
@@ -2303,6 +2368,11 @@ mod tests {
         assert_eq!(p.left(&cooling(44_600, true), now), Some((44, true)), "whole seconds, as the game's timer shows them");
         assert_eq!(p.left(&cooling(44_600, false), now), Some((44, false)), "an estimate from the fill");
         assert_eq!(p.left(&cooling(900, true), now), None, "under a second: nothing to count");
+        let just_under = SlotView {
+            ready: Some(engine::ReadyAt { at: now + Duration::from_secs(40) - Duration::from_micros(1), timed: true }),
+            ..sv(0, Status::Cooldown, 0.5, None)
+        };
+        assert_eq!(p.left(&just_under, now), Some((39, true)), "never rounded up to the next second");
         assert_eq!(p.left(&sv(0, Status::Ready, 0.0, None), now), None);
         p.seconds = false;
         assert_eq!(p.left(&cooling(44_600, true), now), None);
