@@ -912,14 +912,15 @@ impl Plugin {
     /// mission gives. Waiting while the loadout has not been read yet.
     fn loadout_slot(&self, k: usize) -> Place {
         if let Some(&first) = self.chosen.first() {
-            match self.loadout.iter().position(|v| v.as_ref().is_some_and(|s| s.index == first)) {
-                Some(_) if k >= self.chosen.len() => return Place::Missing, // the loadout has fewer stratagems
-                Some(s0) => return Place::At(s0 + k),
-                // the first loadout stratagem is not on screen yet, so none is placed
-                None if self.loadout.len() < MENU_OPEN_ROWS || self.loadout.iter().any(Option::is_none) => {
-                    return Place::Waiting;
+            let read = self.loadout.len() >= MENU_OPEN_ROWS && self.loadout.iter().all(Option::is_some);
+            let holds = |s: usize, index: usize| self.loadout.get(s).and_then(Option::as_ref).is_some_and(|v| v.index == index);
+            match (0..self.loadout.len()).find(|&s| holds(s, first)) {
+                // with rows still unread, the first one found is enough; read in full, the menu must hold the whole card
+                Some(s0) if !read || self.chosen.iter().enumerate().all(|(n, &index)| holds(s0 + n, index)) => {
+                    return if k < self.chosen.len() { Place::At(s0 + k) } else { Place::Missing };
                 }
-                None => {}
+                None if !read => return Place::Waiting, // not on screen yet, so none is placed
+                _ => {}
             }
         }
         let mut n = 0;
@@ -2183,6 +2184,15 @@ mod tests {
         let mut stale = plugin_with(&["Reinforce", "SoS Beacon", "Resupply", "Orbital Gas Strike", "LIFT-182 Warp Pack"]);
         stale.chosen = p.chosen.clone();
         assert_eq!((0..3).map(|k| stale.loadout_slot(k)).collect::<Vec<_>>(), [Place::At(3), Place::At(4), Place::Missing]);
+        // its first stratagem was brought again, in another place: the rest of the card doesn't follow it
+        let again = ["Reinforce", "SoS Beacon", "Resupply", "Orbital Gas Strike", "Orbital Laser", "LIFT-182 Warp Pack"];
+        let mut moved = plugin_with(&again);
+        moved.chosen = p.chosen.clone();
+        assert_eq!((0..3).map(|k| moved.loadout_slot(k)).collect::<Vec<_>>(), [Place::At(3), Place::At(4), Place::At(5)]);
+        // brought last: the menu ends before the card does
+        let mut last = plugin_with(&again[..5]);
+        last.chosen = p.chosen.clone();
+        assert_eq!((0..2).map(|k| last.loadout_slot(k)).collect::<Vec<_>>(), [Place::At(3), Place::At(4)]);
     }
 
     #[test]
@@ -2333,6 +2343,11 @@ mod tests {
         assert_eq!(p.left(&cooling(44_600, true), now), Some((44, true)), "whole seconds, as the game's timer shows them");
         assert_eq!(p.left(&cooling(44_600, false), now), Some((44, false)), "an estimate from the fill");
         assert_eq!(p.left(&cooling(900, true), now), None, "under a second: nothing to count");
+        let just_under = SlotView {
+            ready: Some(engine::ReadyAt { at: now + Duration::from_secs(40) - Duration::from_micros(1), timed: true }),
+            ..sv(0, Status::Cooldown, 0.5, None)
+        };
+        assert_eq!(p.left(&just_under, now), Some((39, true)), "never rounded up to the next second");
         assert_eq!(p.left(&sv(0, Status::Ready, 0.0, None), now), None);
         p.seconds = false;
         assert_eq!(p.left(&cooling(44_600, true), now), None);
@@ -2343,11 +2358,6 @@ mod tests {
         let v = sv(0, Status::Cooldown, 0.5, None);
         let (w, h, plain) = decode(&icon_png(&icon(), &v, None).expect("drawn"));
         let (_, _, counted) = decode(&icon_png(&icon(), &v, Some((45, true))).expect("drawn"));
-        let just_under = SlotView {
-            ready: Some(engine::ReadyAt { at: now + Duration::from_secs(40) - Duration::from_micros(1), timed: true }),
-            ..sv(0, Status::Cooldown, 0.5, None)
-        };
-        assert_eq!(p.left(&just_under, now), Some((39, true)), "never rounded up to the next second");
         let row = |px: &[u8], y: usize| -> f32 { (0..w).map(|x| px[(y * w + x) * 4] as f32).sum::<f32>() / w as f32 };
         assert_eq!(row(&counted, 2), row(&plain, 2), "the top is left alone");
         let cream = (0..w).filter(|&x| counted[(h / 2 * w + x) * 4] as f32 == CREAM[0]).count();
