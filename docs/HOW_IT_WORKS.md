@@ -79,7 +79,7 @@ With the menu closed, the HUD shows much less: Reinforce, the rows of call-ins i
 - a cooldown is only over when the game shows the stratagem ready, or 20 s after it should have ended without being seen;
 - a cooling key counts down to 1, then shows ready, and a press on it is sent, in the last second of a timer; from an estimate, only in the last 1.5 s.
 
-The HUD tells the plugin whether a mission is on: Reinforce's row is always on screen in a mission, so any row read means one is. No row for three seconds means the ship or a menu (the yellow radar), and ten seconds of that empties the slots for the next mission. When a mission starts and the loadout isn't known, the plugin opens the stratagem menu once to read it.
+The HUD tells the plugin whether a mission is on: Reinforce's row is always on screen in a mission, so any row read means one is. No row for three seconds means the ship or a menu (the yellow radar), and ten seconds of that empties the slots for the next mission. The loadout read from the card is kept until the next card, since the map or a death can hide the HUD that long too. When a mission starts and the loadout isn't known, the plugin opens the stratagem menu once to read it.
 
 ## The Stream Deck side
 
