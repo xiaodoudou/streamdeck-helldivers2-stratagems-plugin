@@ -115,7 +115,7 @@ const FRAMES: &[Frame] = &[
 ];
 
 /// Frames checked by a test of their own rather than through FRAMES, cropped by make_fixtures all the same.
-const EXTRA_FIXTURES: &[&str] = &["super_destroyer_unavailable"];
+const EXTRA_FIXTURES: &[&str] = &["super_destroyer_unavailable", "menu_nine_rows", "menu_ten_rows"];
 
 /// The timers the status lines show, in seconds ("Cooldown T-04:50" is 290); every other row shows none.
 const TIMERS: &[(&str, usize, u32)] = &[
@@ -307,6 +307,52 @@ fn fixtures_are_the_column_box_of_a_2560x1440_frame() {
         assert_eq!((img.w, img.h), (x1 - x0, y1 - y0), "{name}");
         let bytes = std::fs::metadata(&path).unwrap().len();
         assert!(bytes < 600_000, "{name}: {bytes} bytes");
+    }
+}
+
+/// Issue #43: the game draws a long menu tighter, 65.5 px a row for nine rows and 58.8 for ten. Each row is read, and
+/// the code a key would type is the one on screen (that mission's Incinerator FRV has a code of its own).
+#[test]
+fn long_menus_are_read_to_the_last_row() {
+    let nine: &[(&str, Option<&str>)] = &[
+        ("Reinforce", None),
+        ("Resupply", None),
+        ("Orbital Confetti", Some("RDDUUDDUU")),
+        ("SEAF Artillery", Some("RUUD")),
+        ("M-104 Incinerator FRV", Some("DLDRLDUUU")),
+        ("Orbital Gatling Barrage", Some("RDLUU")),
+        ("Orbital Gas Strike", None),
+        ("DI-2 Shield Piercer", Some("DULRDU")),
+        ("LIFT-182 Warp Pack", Some("DLRDLR")),
+    ];
+    let ten: &[(&str, Option<&str>)] = &[
+        ("Reinforce", None),
+        ("Resupply", None),
+        ("Orbital 380mm HE Barrage", Some("RDUULDD")),
+        ("Orbital Confetti", Some("RDDUUDDUU")),
+        ("Buzzard Napalm Barrage", Some("ULLRDD")),
+        ("SEAF Artillery", Some("RUUD")),
+        ("Orbital Gatling Barrage", Some("RDLUU")),
+        ("Eagle Napalm Airstrike", Some("URDU")),
+        ("DI-2 Shield Piercer", None),
+        ("LIFT-182 Warp Pack", None),
+    ];
+    let mut m = Matcher::load(&Data::Dir(data_dir())).expect("catalog");
+    for (name, want) in [("menu_nine_rows", nine), ("menu_ten_rows", ten)] {
+        let col = Img::load_png(&fixture_path(name)).expect(name);
+        m.reset();
+        let rows = m.read_rows(&col, FRAME_H, origin(), 1.0);
+        let got: Vec<(usize, &str, Option<String>)> = rows
+            .iter()
+            .map(|r| {
+                let st = &m.catalog[r.index];
+                let typed = r.code.as_ref().map(|c| code_from_read(c, &st.codes().collect::<Vec<_>>()).unwrap_or(st.code.clone()));
+                (r.slot, st.name.as_str(), typed)
+            })
+            .collect();
+        let want: Vec<_> = want.iter().enumerate().map(|(k, &(n, c))| (k, n, c.map(String::from))).collect();
+        assert_eq!(got, want, "{name}");
+        assert!(rows.iter().all(|r| r.sure), "{name}: {rows:?}");
     }
 }
 

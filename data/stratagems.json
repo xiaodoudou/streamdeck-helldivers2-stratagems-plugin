@@ -480,7 +480,10 @@
     "code": "LDRLDUU",
     "cooldown": "480s",
     "type": "supply",
-    "icon": "Incinerator_FRV_Stratagem_Icon_Background.svg"
+    "icon": "Incinerator_FRV_Stratagem_Icon_Background.svg",
+    "also": [
+      "DLDRLDUUU"
+    ]
   },
   {
     "name": "TD-110 Maelstrom",
@@ -850,5 +853,28 @@
     "cooldown": "480s",
     "type": "supply",
     "icon": "Nova_Stratagem_Icon_Background.svg"
+  },
+  {
+    "name": "Buzzard Napalm Barrage",
+    "code": "ULLRDD",
+    "cooldown": "45s",
+    "type": "offensive",
+    "icon": "Buzzard_Napalm_Barrage_Stratagem_Icon_Background.svg",
+    "given": true
+  },
+  {
+    "name": "Buzzard Mini-Nuke Strike",
+    "code": "ULDDUU",
+    "cooldown": "45s",
+    "type": "offensive",
+    "icon": "Buzzard_Mini-Nuke_Strike_Stratagem_Icon_Background.svg",
+    "given": true
+  },
+  {
+    "name": "Buzzard Rearm",
+    "code": "ULDRUU",
+    "cooldown": "300s",
+    "type": "mission",
+    "icon": "Buzzard_Rearm_Stratagem_Icon_Background.svg"
   }
 ]
