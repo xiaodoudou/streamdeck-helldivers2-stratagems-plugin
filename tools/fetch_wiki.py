@@ -1,7 +1,7 @@
 """Update the names, codes and cooldowns of data/stratagems.json from helldivers.wiki.gg.
 
 Each stratagem keeps its "type" and "icon", which name the game's own texture in data/icons/: those come from the
-game's files, not from the wiki. It keeps its "also" codes too, the other codes the game gives it on some missions,
+game's files, not from the wiki. It keeps its "given" flag and its "also" codes too, the other codes the game gives it on some missions,
 which the wiki's list doesn't show (SSSD Delivery's article has both of its codes; the list, one). When the list shows
 one of those, the main code stays: which code is the default (typed before the menu has shown which) is chosen here. A stratagem the wiki lists and the file lacks is reported and left out until its
 texture and its entry (name, type, icon) are added. The entries keep the file's order, not the wiki's.
@@ -56,6 +56,8 @@ def main() -> int:
         }
         if "also" in known[name]:  # other codes the game gives it on some missions, which the list doesn't show
             entry["also"] = known[name]["also"]
+        if "given" in known[name]:  # handed out by the game (an event's) though not typed mission
+            entry["given"] = known[name]["given"]
         out.append(entry)
 
     # the file's order stays: among stratagems sharing one icon, the first is the reader's guess before it sees a code

@@ -4,6 +4,13 @@ What changed in each version of the plugin, newest first. The versions follow [s
 
 ## [Unreleased]
 
+## [0.7.5] - 2026-12-23
+
+### Fixed
+
+- **Stratagem Setup keys moving to the wrong stratagems during a mission.** When the HUD was hidden for more than ten seconds, the keys could come back counting a stratagem the game hands out, such as Orbital Confetti or Eagle Fly By, as one of yours, and each showed the one before it. They now keep to the loadout you chose.
+- **Stratagem Setup keys off by one after the loadout screen.** An icon the plugin couldn't read there moved the ones after it up a place. It no longer does.
+
 ## [0.7.4] - 2026-12-19
 
 ### Added
@@ -209,7 +216,8 @@ The first version.
 - **A Clear Stratagem Slots key** that empties every slot until the next scan.
 - **Settings on the Scan key**, shared by every key: the scan period, the inputs, the timings, and the game's resolution for when its window can't be measured (the panel shows the size the plugin found).
 
-[Unreleased]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.7.4...dev
+[Unreleased]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.7.5...dev
+[0.7.5]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.7.4...v0.7.5
 [0.7.4]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.7.3...v0.7.4
 [0.7.3]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/xiaodoudou/streamdeck-helldivers2-stratagems-plugin/compare/v0.7.1...v0.7.2

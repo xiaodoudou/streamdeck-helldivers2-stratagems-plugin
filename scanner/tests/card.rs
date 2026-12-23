@@ -40,7 +40,27 @@ fn matcher() -> Matcher {
 fn read(m: &Matcher, name: &str) -> Option<Vec<(String, bool)>> {
     let (x0, y0, _, _) = card_box(FRAME_W, FRAME_H);
     let img = Img::load_png(&fixture_path(name)).expect(name);
-    m.read_card(&img, FRAME_H, (x0, y0)).map(|c| c.into_iter().map(|(i, sure)| (m.catalog[i].name.clone(), sure)).collect())
+    m.read_card(&img, FRAME_H, (x0, y0)).map(|c| c.slots.into_iter().flatten().map(|(i, sure)| (m.catalog[i].name.clone(), sure)).collect())
+}
+
+#[test]
+fn an_icon_not_read_keeps_its_place_on_the_card() {
+    let m = matcher();
+    let (x0, y0, _, _) = card_box(FRAME_W, FRAME_H);
+    // the left of each icon blanked out, its top and its side, in the 1440p frame: SoS Beacon, then two of the player's
+    for (place, (x, y, side)) in [(1, (161, 1037, 60)), (3, (78, 1119, 98)), (5, (306, 1119, 98))] {
+        let mut img = Img::load_png(&fixture_path("card_ready")).expect("card_ready");
+        let whole = m.read_card(&img, FRAME_H, (x0, y0)).expect("the card");
+        for py in y - y0..y - y0 + side {
+            for px in x - x0..x - x0 + side {
+                img.px[(py * img.w + px) * 3..][..3].fill(0.0);
+            }
+        }
+        let mut want = whole.clone();
+        want.slots[place] = None;
+        assert_eq!((want.slots.len(), want.loadout), (7, 3));
+        assert_eq!(m.read_card(&img, FRAME_H, (x0, y0)), Some(want), "place {place}");
+    }
 }
 
 #[test]

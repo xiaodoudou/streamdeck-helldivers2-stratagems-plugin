@@ -15,7 +15,7 @@ use crate::game_settings::{GameHud, GameKeys, Watcher};
 use crate::img::Img;
 use crate::input;
 pub use crate::matcher::Badge;
-use crate::matcher::{Kind, Matcher, Row, card_box, hud_scale_box, menu_box};
+use crate::matcher::{Card, Matcher, Row, card_box, hud_scale_box, menu_box};
 pub use crate::status::Status;
 
 const UNSURE_FACTOR: u32 = 3; // a lookalike-close reading must top its slot this many times longer
@@ -431,9 +431,9 @@ pub struct Engine {
     pub hidden_by: Option<String>,        // why the screen didn't show the menu column at the last scan
     pub last_rows: Option<(usize, f64)>,  // rows the last scan read, and the HUD scale it read at
     last_hud: Option<Instant>,            // last time any stratagem row was on screen
-    card: Option<Vec<(usize, bool)>>,     // the loadout card as last read, to be read the same once more
+    card: Option<Card>,                   // the loadout card as last read, to be read the same once more
     card_seen: Option<Instant>,           // last time the loadout card was on screen
-    chosen: Vec<usize>,                   // the stratagems the player chose, from the last card confirmed (see chosen)
+    chosen: Vec<Option<usize>>,           // the stratagems the player chose, from the last card confirmed (see chosen)
     pub hud_scale: Option<f64>,           // the HUD scale found on screen (see note_hud_scale)
     scale_seen: Option<f64>,              // the last single reading of it, waiting to be read again
     scale_tried: Option<Instant>,
@@ -507,10 +507,11 @@ impl Engine {
     }
 
     /// The stratagems the player chose on the loadout screen, in the order chosen (0: the first), from the last card
-    /// read the same twice; empty when none has been. They are kept once the card leaves the screen, for the whole
-    /// mission (see forget). The Stratagem Setup key binds to these, so a stratagem a mission adds among them, even
-    /// one the reader cannot place, does not move the loadout positions along.
-    pub fn chosen(&self) -> Vec<usize> {
+    /// read the same twice, None for a place empty or not read; empty when no card has been. They are kept once the card leaves the screen, until the next
+    /// card, the game closing or a loadout screen left without a mission (see forget): a long look at the map takes
+    /// the HUD away like the mission's end does. The Stratagem Setup key binds to these, so a stratagem a mission adds
+    /// among them, even one the reader cannot place, does not move the loadout positions along.
+    pub fn chosen(&self) -> Vec<Option<usize>> {
         self.chosen.clone()
     }
 
@@ -553,8 +554,8 @@ impl Engine {
         self.matcher.reset();
     }
 
-    /// The mission is over, or the game closed: clear the slots and forget what the player chose, which only the next
-    /// loadout screen tells. The Clear key only clears: the loadout chosen still holds for the rest of the mission.
+    /// The game closed, or the loadout screen was left without a mission: clear the slots and forget what the player
+    /// chose, which only the next loadout screen tells. The Clear key only clears: the loadout chosen still holds.
     pub fn forget(&mut self) {
         self.clear();
         self.chosen.clear();
@@ -579,18 +580,15 @@ impl Engine {
 
     /// A reading of the loadout card, None when it is not on screen. The card on screen means a mission is coming
     /// (see mission_expected); read the same twice in a row, it fills the slots. Returns whether the loadout changed.
-    fn take_card(&mut self, card: Option<Vec<(usize, bool)>>) -> bool {
+    fn take_card(&mut self, card: Option<Card>) -> bool {
         if card.is_some() {
             self.card_seen = Some(Instant::now());
         }
-        let again = card.is_some() && card == self.card;
+        let again = card == self.card;
         self.card = card;
-        if !again {
-            return false;
-        }
-        let card = self.card.clone().unwrap_or_default();
-        self.chosen = card.iter().skip(crate::matcher::CARD_COMMON).map(|&(i, _)| i).collect();
-        self.prefill(card)
+        let Some(card) = self.card.clone().filter(|_| again) else { return false };
+        self.chosen = card.slots[card.loadout..].iter().map(|s| s.map(|(i, _)| i)).collect();
+        self.prefill(&card)
     }
 
     /// The loadout screen was on screen within MISSION_EXPECTED: the next stratagem HUD (Reinforce, which the
@@ -602,18 +600,18 @@ impl Engine {
     /// Before a mission, fill the slots with the stratagems of the loadout screen's card, in menu order, shown
     /// unavailable: nothing can be called in yet. The mission's first reading of a slot takes it over (see set_slot),
     /// and the open menu drops those it does not list (see scan_menu). Slots read in a mission are never touched.
-    fn prefill(&mut self, card: Vec<(usize, bool)>) -> bool {
-        if card.is_empty() || self.mission_slots() > 0 {
+    fn prefill(&mut self, card: &Card) -> bool {
+        let want: Vec<(usize, usize)> = card.slots.iter().enumerate().filter_map(|(k, s)| s.map(|(index, _)| (k, index))).collect();
+        if want.is_empty() || self.mission_slots() > 0 {
             return false;
         }
         let have: Vec<(usize, usize)> = self.slots.iter().map(|(&k, s)| (k, s.index)).collect();
-        let want: Vec<(usize, usize)> = card.iter().enumerate().map(|(k, &(index, _))| (k, index)).collect();
         if have == want {
             return false;
         }
         self.slots.clear();
         self.pending.clear();
-        for (k, (index, _)) in card.into_iter().enumerate() {
+        for (k, index) in want {
             let row = Row {
                 index,
                 score: 0.0,
@@ -839,10 +837,10 @@ impl Engine {
         true
     }
 
-    /// Whether the game gives this stratagem (Reinforce, a mission's Hellbomb) rather than the player bringing it.
-    /// The game lists its own first, and only those come into the menu or leave it during a mission.
+    /// Whether the game gives this stratagem (Reinforce, a mission's Hellbomb, an event's) rather than the player
+    /// bringing it. The game lists its own first, and only those come into the menu or leave it during a mission.
     fn given(&self, index: usize) -> bool {
-        self.matcher.catalog[index].kind == Kind::Mission
+        self.matcher.catalog[index].given()
     }
 
     /// The first slot of the run of the player's stratagems that ends just above `slot`: a stratagem coming into
@@ -1087,10 +1085,11 @@ impl Engine {
         if !rows.is_empty() {
             self.last_hud = Some(Instant::now());
         } else if self.last_hud.is_some_and(|t| t.elapsed() > LOBBY_RESET) {
-            // the mission is over: forget it, once, so that a loadout read on the loadout screen afterwards stays
+            // the mission is over, or only the map or a death hid the HUD: clear the slots, once, so that a loadout read
+            // on the loadout screen afterwards stays. What the player chose stays too: only the next card replaces it
             self.last_hud = None;
             if !self.slots.is_empty() {
-                self.forget();
+                self.clear();
                 return true;
             }
         } else if !self.slots.is_empty() && self.mission_slots() == 0 && self.card_seen.is_some_and(|t| t.elapsed() > CARD_KEPT) {
@@ -2171,8 +2170,10 @@ mod tests {
         assert!(e.open_menu(&twice).is_none());
     }
 
-    fn card(e: &Engine, names: &[&str]) -> Vec<(usize, bool)> {
-        names.iter().map(|n| (idx(e, n), true)).collect()
+    /// A card with these stratagems, the first three every mission's ("": a place not read).
+    fn card(e: &Engine, names: &[&str]) -> Card {
+        let slots: Vec<_> = names.iter().map(|n| (!n.is_empty()).then(|| (idx(e, n), true))).collect();
+        Card { loadout: slots.len().min(crate::matcher::CARD_COMMON), slots }
     }
 
     fn menu(e: &Engine, names: &[&str]) -> Vec<Row> {
@@ -2231,20 +2232,20 @@ mod tests {
     fn the_loadout_card_fills_the_slots_unavailable_in_menu_order() {
         let mut e = engine();
         let c = card(&e, &["Reinforce", "SoS Beacon", "Resupply", "Orbital Laser"]);
-        assert!(e.prefill(c.clone()));
+        assert!(e.prefill(&c));
         assert_eq!(names(&e), ["Reinforce", "SoS Beacon", "Resupply", "Orbital Laser"]);
         assert!((0..4).all(|k| view(&e, k).status == Status::Unavailable), "nothing can be called in before the mission");
         assert_eq!(e.mission_slots(), 0);
-        assert!(!e.prefill(c), "the same card again changes nothing");
-        assert!(e.prefill(card(&e, &["Reinforce", "SoS Beacon", "Resupply", "Eagle Airstrike"])), "the player picks another");
+        assert!(!e.prefill(&c), "the same card again changes nothing");
+        assert!(e.prefill(&card(&e, &["Reinforce", "SoS Beacon", "Resupply", "Eagle Airstrike"])), "the player picks another");
         assert_eq!(names(&e)[3], "Eagle Airstrike");
-        assert!(!e.prefill(vec![]));
+        assert!(!e.prefill(&card(&e, &[])));
     }
 
     #[test]
     fn the_mission_takes_over_the_prefilled_slots() {
         let mut e = engine();
-        e.prefill(card(&e, &["Reinforce", "SoS Beacon", "Resupply", "Orbital Laser"]));
+        e.prefill(&card(&e, &["Reinforce", "SoS Beacon", "Resupply", "Orbital Laser"]));
         let (reinforce, railcannon) = (idx(&e, "Reinforce"), idx(&e, "Orbital Railcannon Strike"));
         // the closed HUD shows Reinforce: confirmed, with its status as read
         feed_n(&mut e, &[row(reinforce, 0, Status::Ready)], 2);
@@ -2253,7 +2254,7 @@ mod tests {
         // another stratagem read where the card said otherwise replaces it
         feed_n(&mut e, &[row(railcannon, 3, Status::Ready)], 2);
         assert_eq!(names(&e)[3], "Orbital Railcannon Strike");
-        assert!(!e.prefill(card(&e, &["Reinforce"])), "slots read in a mission are never prefilled over");
+        assert!(!e.prefill(&card(&e, &["Reinforce"])), "slots read in a mission are never prefilled over");
     }
 
     #[test]
@@ -2323,7 +2324,7 @@ mod tests {
     #[test]
     fn a_prefilled_slot_says_so_and_a_call_in_leaves_it_as_it_is() {
         let mut e = engine();
-        e.prefill(card(&e, &["Reinforce", "SoS Beacon", "Resupply", "Orbital Laser"]));
+        e.prefill(&card(&e, &["Reinforce", "SoS Beacon", "Resupply", "Orbital Laser"]));
         assert!(view(&e, 3).prefilled);
         assert!(!e.mark_called(idx(&e, "Orbital Laser")), "nothing on screen would end the assumed call-in");
         assert_eq!(view(&e, 3).status, Status::Unavailable);
@@ -2335,14 +2336,14 @@ mod tests {
     #[test]
     fn the_open_menu_drops_prefilled_slots_it_does_not_list() {
         let mut e = engine();
-        e.prefill(card(&e, &["Reinforce", "SoS Beacon", "Resupply", "Call In Super Destroyer", "Orbital Laser"]));
+        e.prefill(&card(&e, &["Reinforce", "SoS Beacon", "Resupply", "Call In Super Destroyer", "Orbital Laser"]));
         assert!(e.menu_read(&[menu(&e, &["Reinforce", "SoS Beacon", "Resupply", "Orbital Laser"])]));
         assert_eq!(names(&e), ["Reinforce", "SoS Beacon", "Resupply", "Orbital Laser"]);
         assert_eq!(e.mission_slots(), 4);
         assert!((0..4).all(|k| view(&e, k).status == Status::Ready));
         // a closed menu (a row or two) says nothing about the slots it does not show
         let mut e = engine();
-        e.prefill(card(&e, &["Reinforce", "SoS Beacon", "Resupply", "Orbital Laser"]));
+        e.prefill(&card(&e, &["Reinforce", "SoS Beacon", "Resupply", "Orbital Laser"]));
         e.menu_read(&[menu(&e, &["Reinforce"])]);
         assert_eq!(names(&e), ["Reinforce", "SoS Beacon", "Resupply", "Orbital Laser"]);
     }
@@ -2436,25 +2437,41 @@ mod tests {
     }
 
     #[test]
-    fn what_the_player_chose_outlasts_the_card_until_the_mission_is_over() {
+    fn what_the_player_chose_outlasts_the_card_until_the_next_one() {
         let mut e = engine();
         let c = card(&e, &["Reinforce", "SoS Beacon", "Resupply", "Orbital Laser", "LIFT-182 Warp Pack"]);
         e.take_card(Some(c.clone()));
         assert!(e.chosen().is_empty(), "one reading is not enough");
         e.take_card(Some(c));
-        let want = vec![idx(&e, "Orbital Laser"), idx(&e, "LIFT-182 Warp Pack")];
+        let want = vec![Some(idx(&e, "Orbital Laser")), Some(idx(&e, "LIFT-182 Warp Pack"))];
         assert_eq!(e.chosen(), want);
         // the loadout screen goes (hellpod, loading): the card reads as nothing, the choice stays
         e.take_card(None);
         assert_eq!(e.chosen(), want);
         e.clear();
         assert_eq!(e.chosen(), want, "the Clear key leaves the loadout chosen");
-        // a mission, then no HUD long enough: the mission is over and the choice goes with it
+        // issue #43: no HUD for long, which the map or a death can do mid-mission, clears the slots but not the choice
         let reinforce = idx(&e, "Reinforce");
         feed_n(&mut e, &[row(reinforce, 0, Status::Ready)], 2);
         e.last_hud = Some(ago(LOBBY_RESET.as_secs_f32() + 1.0));
-        assert!(feed(&mut e, &[]), "the mission is over");
-        assert!(e.chosen().is_empty());
+        assert!(feed(&mut e, &[]), "the slots go");
+        assert!(e.loadout().is_empty());
+        assert_eq!(e.chosen(), want);
+        // the next card replaces it
+        let c = card(&e, &["Reinforce", "SoS Beacon", "Resupply", "LAS-98 Laser Cannon"]);
+        e.take_card(Some(c.clone()));
+        e.take_card(Some(c));
+        assert_eq!(e.chosen(), [Some(idx(&e, "LAS-98 Laser Cannon"))]);
+    }
+
+    #[test]
+    fn a_card_place_not_read_leaves_the_others_where_they_are() {
+        let mut e = engine();
+        let c = card(&e, &["Reinforce", "", "Resupply", "Orbital Laser", "", "LIFT-182 Warp Pack"]);
+        e.take_card(Some(c.clone()));
+        assert!(e.take_card(Some(c)));
+        assert_eq!(names(&e), ["Reinforce", "-", "Resupply", "Orbital Laser", "-", "LIFT-182 Warp Pack"]);
+        assert_eq!(e.chosen(), [Some(idx(&e, "Orbital Laser")), None, Some(idx(&e, "LIFT-182 Warp Pack"))]);
     }
 
     #[test]
@@ -2512,7 +2529,7 @@ mod tests {
         feed_n(&mut e, &[row(reinforce, 0, Status::Ready)], 2);
         e.last_hud = Some(ago(LOBBY_RESET.as_secs_f32() + 1.0));
         assert!(feed(&mut e, &[]), "the mission is over");
-        assert!(e.prefill(card(&e, &["Reinforce", "SoS Beacon"])));
+        assert!(e.prefill(&card(&e, &["Reinforce", "SoS Beacon"])));
         assert!(!feed(&mut e, &[]));
         assert_eq!(names(&e), ["Reinforce", "SoS Beacon"]);
     }
